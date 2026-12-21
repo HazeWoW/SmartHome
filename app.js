@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -571,8 +571,10 @@ function placeOverlay() {
   const showVal = view.scale > 26;
   for (const rm of FLOOR.rooms) {
     const q = rm.rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a);
-    const [x, y] = proj((q[0] + q[2]) / 2, (q[1] + q[3]) / 2);
-    rm._el.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
+    // Raumname in der hinteren Ecke auf Wandhöhe – sichtbar und nicht unter den Gerätesymbolen
+    const r = rotRect(...q), ins = Math.min(0.7, (r[2] - r[0]) / 3, (r[3] - r[1]) / 3);
+    const [x, y] = projR(r[0] + ins, r[1] + ins, rm.outdoor ? 0.3 : WALL_H);
+    rm._el.style.transform = `translate(${x}px,${y}px) translate(-50%,-30%)`;
     rm._el.style.opacity = view.scale > 18 ? 1 : 0;
     rm._el.classList.toggle('night', SCENE.day < 0.4);
   }
@@ -600,8 +602,7 @@ function updateBadges() {
   }
   // Raum-Temperaturen
   for (const rm of FLOOR.rooms) {
-    const t = roomTemp(rm.id); const s = rm._el?.lastChild;
-    if (s) s.textContent = t != null ? fmt1(t) + ' °C' : '';
+    const s = rm._el?.lastChild; if (s && s.textContent) s.textContent = '';
   }
 }
 function roomTemp(rid) {
@@ -1487,13 +1488,29 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('gesturechange', e => e.preventDefault());
 document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest('#planWrap')) e.preventDefault(); }, { passive: false });
 
+/* iOS-Home-Bildschirm-App: Höhe manchmal zu kurz (Streifen unter der Tab-Leiste) */
+function fitHeight() {
+  let gap = 0;
+  if (navigator.standalone) {
+    const portrait = window.innerHeight >= window.innerWidth;
+    const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+    const d = full - window.innerHeight;
+    if (d > 0 && d < 200) gap = d;
+  }
+  document.documentElement.style.setProperty('--gap', gap + 'px');
+  if (typeof resize === 'function' && W) { resize(); }
+}
+window.addEventListener('resize', fitHeight);
+window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
+fitHeight();
+
 /* Diagnose: Berührungspunkte anzeigen (Verwaltung → Diagnose) */
 let touchDebug = false;
 document.addEventListener('pointerdown', e => {
   if (!touchDebug) return;
   const d = document.createElement('div'); d.className = 'tdot';
   d.style.left = e.clientX + 'px'; d.style.top = e.clientY + 'px';
-  d.textContent = `scroll ${Math.round(window.scrollY)} · vv ${window.visualViewport ? Math.round(visualViewport.offsetTop) + '/' + visualViewport.scale.toFixed(2) : '-'}`;
+  d.textContent = `scroll ${Math.round(window.scrollY)} · vv ${window.visualViewport ? Math.round(visualViewport.offsetTop) + '/' + visualViewport.scale.toFixed(2) : '-'} · h ${window.innerHeight}/${screen.height}`;
   document.body.appendChild(d); setTimeout(() => d.remove(), 2500);
 }, true);
 
