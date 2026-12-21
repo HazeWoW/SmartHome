@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.2';
+const VERSION = '0.2.1';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1381,7 +1381,7 @@ function showPad(mode, opts = {}) {
   }[mode];
   $('#lkTitle').textContent = T[0]; $('#lkSub').textContent = T[1];
   $('#lkErr').textContent = opts.err || '';
-  $('#lkForgot').classList.toggle('hidden', mode !== 'unlock');
+  $('#lkForgot').classList.toggle('inv', mode !== 'unlock');
   $('#lkCancel').style.visibility = PAD.cancel ? 'visible' : 'hidden';
   lockEl.classList.remove('hidden');
   document.activeElement?.blur?.();
@@ -1391,7 +1391,7 @@ function padDraw() {
   const n = PAD.mode === 'unlock' || PAD.mode === 'old' ? (S.pin?.len || 4) : PAD.mode === 'confirm' ? PAD.first.length : Math.max(4, PAD.buf.length);
   $('#lkDots').innerHTML = Array.from({ length: PAD.mode === 'setup' ? 6 : n }, (_, i) =>
     `<i class="${i < PAD.buf.length ? 'f' : ''} ${PAD.mode === 'setup' && i >= 4 ? 'opt' : ''}"></i>`).join('');
-  $('#lkOk').classList.toggle('hidden', PAD.mode !== 'setup');
+  $('#lkOk').classList.toggle('inv', PAD.mode !== 'setup');
   $('#lkOk').disabled = PAD.buf.length < 4;
 }
 let lockTimer = null;
@@ -1447,10 +1447,16 @@ function confirmPin() {
 function hidePad() { lockEl.classList.add('hidden'); PAD.mode = null; PAD.buf = ''; }
 function lockNow() { if (S.pin && PAD.mode !== 'setup' && PAD.mode !== 'confirm') showPad('unlock'); }
 function changePin() { showPad('old', { cancel: true }); }
-lockEl.addEventListener('click', e => {
-  const b = e.target.closest('[data-k]'); if (b) padKey(b.dataset.k);
+// Tasten reagieren sofort beim Berühren (kein Verzögern, kein Doppeltipp-Zoom, kein Springen)
+lockEl.addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-k]');
+  if (b) { e.preventDefault(); b.classList.add('down'); padKey(b.dataset.k); return; }
+  if (e.target.closest('#lkOk')) { e.preventDefault(); padKey('ok'); }
 });
-$('#lkOk').onclick = () => padKey('ok');
+const keyUp = () => lockEl.querySelectorAll('.down').forEach(b => b.classList.remove('down'));
+lockEl.addEventListener('pointerup', keyUp); lockEl.addEventListener('pointercancel', keyUp); lockEl.addEventListener('pointerleave', keyUp);
+lockEl.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+lockEl.addEventListener('dblclick', e => e.preventDefault());
 $('#lkForgot').onclick = () => {
   if (!confirm('PIN vergessen?\n\nDann wird die App auf diesem Gerät komplett zurückgesetzt – alle Einstellungen, Geräte-Positionen und Schnellaktionen gehen verloren (außer du hast sie exportiert).')) return;
   try { localStorage.removeItem(LS); localStorage.removeItem(LOCK_LS); } catch (e) {}

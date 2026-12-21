@@ -9,7 +9,7 @@
   --line:rgba(255,255,255,.08); --accent:#5b9bff; --shadow:0 8px 28px rgba(0,0,0,.45); --glass:rgba(21,27,36,.8);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+html,body{margin:0;height:100%;position:fixed;inset:0;width:100%;overflow:hidden;background:var(--bg);color:var(--text);
   font:15px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
   transition:background-color .8s,color .8s;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
 input,select,textarea{-webkit-user-select:text;user-select:text;font:inherit;color:inherit}
@@ -241,3 +241,14 @@ input[type=range]::-moz-range-progress{height:34px;border-radius:12px;background
 .lkok{margin-top:18px;padding:12px 36px;border-radius:14px;background:var(--accent);color:#fff;font-weight:700}
 .lkok:disabled{opacity:.4}
 .lklink{margin-top:16px;color:var(--accent);font-weight:600;font-size:14px}
+
+/* v0.2.1: PIN-Feld stabil auf iPhone */
+.lock{touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;--kb:min(76px,9.2dvh,22vw)}
+.lock *{touch-action:none;-webkit-user-select:none;user-select:none}
+.lkerr{min-height:40px;line-height:20px;margin-bottom:6px}
+.dots{height:16px;min-height:16px}
+.pad{grid-template-columns:repeat(3,var(--kb));gap:min(14px,1.6dvh) 22px}
+.pad button{width:var(--kb);height:var(--kb);font-size:calc(var(--kb) * .4)}
+.pad button.down{background:var(--surface2);transform:scale(.95)}
+.pad button:active{transform:none}
+.inv{visibility:hidden!important;pointer-events:none}
