@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.1';
+const VERSION = '0.2';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -44,11 +44,18 @@ const IC = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  contact: '<rect x="4" y="3" width="10" height="18" rx="1.5"/><path d="M11 12v.01M18 7v10M21 5v14"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
+  back: '<path d="M21 6H9l-6 6 6 6h12z"/><path d="M16 10l-4 4M12 10l4 4"/>',
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
-const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun' };
-const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher' };
+const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact' };
+const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt' };
 
 /* ---------------- Einstellungen ---------------- */
 const LS = 'wohnwerk.settings.v1';
@@ -60,6 +67,9 @@ function loadSettings() {
   S.devices = s.devices || {};
   S.testTime = s.testTime || { on: false, h: 12 };
   S.ha = s.ha || { url: '', token: '' };
+  S.customDevices = s.customDevices || [];
+  S.deleted = s.deleted || [];
+  S.pin = s.pin || null;
 }
 function saveSettings() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 loadSettings();
@@ -69,12 +79,20 @@ const FLOOR = PLAN.floors[0];
 const ROOMS = Object.fromEntries(FLOOR.rooms.map(r => [r.id, r]));
 let DEV = [], BY = {};
 function buildDevices() {
-  DEV = DEVICES.map(d => {
+  const prev = BY;
+  const defs = DEVICES.filter(d => !S.deleted.includes(d.id)).concat(S.customDevices);
+  DEV = defs.map(d => {
     const o = S.devices[d.id] || {};
-    return Object.assign(deep(d), { name: o.name ?? d.name, room: o.room ?? d.room, x: o.x ?? d.x, y: o.y ?? d.y, hidden: !!o.hidden });
+    const dev = Object.assign(deep(d), {
+      name: o.name ?? d.name, room: o.room ?? d.room, x: o.x ?? d.x, y: o.y ?? d.y, hidden: !!o.hidden,
+      brand: o.brand ?? d.brand, window: o.window !== undefined ? o.window : d.window });
+    if (dev.type === 'light' && o.color !== undefined) dev.color = o.color;
+    if (prev[d.id]) dev.st = prev[d.id].st;
+    return dev;
   });
   BY = Object.fromEntries(DEV.map(d => [d.id, d]));
 }
+const SOL = () => DEV.find(d => d.type === 'solar');
 buildDevices();
 const roomName = id => ROOMS[id]?.name || id;
 
@@ -88,6 +106,7 @@ function isOn(d) {
     case 'presence': return !!s.occ;
     case 'camera': return !!s.online;
     case 'solar': return s.pv > 0;
+    case 'contact': return !!s.open;
   }
 }
 function coverText(s) {
@@ -106,6 +125,7 @@ function valText(d) {
     case 'presence': return s.occ ? 'Anwesend' : 'Frei';
     case 'camera': return s.online ? 'Online' + (s.last ? ' · ' + hhmm(s.last) : '') : 'Offline';
     case 'solar': return `${fmtW(s.pv)} · Akku ${Math.round(s.soc)} %`;
+    case 'contact': return s.open ? 'Offen' : 'Geschlossen';
   }
 }
 function badgeText(d) {
@@ -187,14 +207,14 @@ function simTick() {
   const t = Date.now(), dt = (t - lastTick) / 1000; lastTick = t;
   const nd = now();
   // Solar
-  const sol = BY.sol;
-  if (sol) {
+  for (const sol of DEV.filter(x => x.type === 'solar')) {
     sol.st.pv = Math.round(pvAt(nd));
     const target = sol.st.soc > 8 ? clamp(Math.max(sol.st.pv, 200), 0, 600) : sol.st.pv;
     sol.st.out = Math.round(target);
     sol.st.soc = clamp(sol.st.soc + (sol.st.pv - sol.st.out) * dt / 3600 / 1600 * 100, 0, 100);
     sol.st.today += sol.st.pv * dt / 3600 / 1000;
   }
+  const sol = SOL();
   // Steckdosen
   for (const d of DEV.filter(x => x.type === 'plug')) {
     if (!d.st.on) { d.st.w = 0; continue; }
@@ -309,8 +329,8 @@ function rot(x, y) { let dx = x - BOUNDS.cx, dy = y - BOUNDS.cy; for (let i = 0;
 function unrot(dx, dy) { for (let i = 0; i < view.rot; i++) { const t = dx; dx = dy; dy = -t; } return [dx + BOUNDS.cx, dy + BOUNDS.cy]; }
 const projR = (X, Y, z) => [(X - Y) * COS * view.scale + view.ox, (X + Y) * SIN * view.scale - z * view.scale + view.oy];
 const proj = (x, y, z = 0) => { const [X, Y] = rot(x, y); return projR(X, Y, z); };
-function toWorld(sx, sy) {
-  const a = (sx - view.ox) / (COS * view.scale), b = (sy - view.oy) / (SIN * view.scale);
+function toWorld(sx, sy, z = 0) {
+  const a = (sx - view.ox) / (COS * view.scale), b = (sy - view.oy + z * view.scale) / (SIN * view.scale);
   return unrot((a + b) / 2, (b - a) / 2);
 }
 function rotRect(x1, y1, x2, y2) {
@@ -613,6 +633,7 @@ function fitView() {
 function loop() { if (dirty && curTab === 'v-plan') render(); requestAnimationFrame(loop); }
 
 /* Gesten */
+const badgeZ = d => d.type === 'light' || d.type === 'switch' ? 0.9 : 0.45;
 const ptrs = new Map(); let G = null;
 wrap.addEventListener('pointerdown', e => {
   if (e.target.closest('button')) return;
@@ -621,9 +642,14 @@ wrap.addEventListener('pointerdown', e => {
   if (ptrs.size === 1) {
     const bid = e.target.closest('.badge')?.dataset.id;
     G = { sx: e.clientX, sy: e.clientY, ox: view.ox, oy: view.oy, moved: false, t: Date.now(), bid, long: false };
-    G.timer = setTimeout(() => { if (G && !G.moved) { G.long = true; if (G.bid) openDevice(BY[G.bid]); else { const rm = hitRoom(G.sx, G.sy); if (rm) openRoom(rm.id); } } }, 480);
+    if (editMode && bid) {
+      const d = BY[bid], rect = wrap.getBoundingClientRect(), p = proj(d.x, d.y, badgeZ(d));
+      G.drag = { id: bid, dx: e.clientX - rect.left - p[0], dy: e.clientY - rect.top - p[1] };
+    } else if (!editMode) {
+      G.timer = setTimeout(() => { if (G && !G.moved) { G.long = true; if (G.bid) openDevice(BY[G.bid]); else { const rm = hitRoom(G.sx, G.sy); if (rm) openRoom(rm.id); } } }, 480);
+    }
   } else if (ptrs.size === 2 && G) {
-    clearTimeout(G.timer); G.moved = true;
+    clearTimeout(G.timer); G.moved = true; G.drag = null;
     const [a, b] = [...ptrs.values()];
     G.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: view.scale, ox: view.ox, oy: view.oy, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
   }
@@ -635,7 +661,14 @@ wrap.addEventListener('pointermove', e => {
   if (ptrs.size === 1 && !G.pinch) {
     const dx = e.clientX - G.sx, dy = e.clientY - G.sy;
     if (!G.moved && Math.hypot(dx, dy) > 8) { G.moved = true; clearTimeout(G.timer); }
-    if (G.moved) { view.ox = G.ox + dx; view.oy = G.oy + dy; dirty = true; }
+    if (!G.moved) return;
+    if (G.drag) {
+      const d = BY[G.drag.id];
+      const [x, y] = toWorld(e.clientX - rect.left - G.drag.dx, e.clientY - rect.top - G.drag.dy, badgeZ(d));
+      const rm = roomAt(x, y);
+      if (rm) { d.x = x; d.y = y; d.room = rm.id; G.drag.ok = true; }
+      dirty = true;
+    } else { view.ox = G.ox + dx; view.oy = G.oy + dy; dirty = true; }
   } else if (ptrs.size === 2 && G.pinch) {
     const [a, b] = [...ptrs.values()], P = G.pinch;
     const s = clamp(P.s * Math.hypot(a.x - b.x, a.y - b.y) / P.d, 10, 160);
@@ -652,11 +685,15 @@ function endPtr(e) {
   if (!G) return;
   if (ptrs.size === 0) {
     clearTimeout(G.timer);
-    if (!G.moved && !G.long && Date.now() - G.t < 480) onTap(G);
+    if (G.drag && G.moved && G.drag.ok) {
+      const d = BY[G.drag.id];
+      S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +d.x.toFixed(2), y: +d.y.toFixed(2), room: d.room });
+      saveSettings(); refresh();
+    } else if (!G.moved && !G.long && Date.now() - G.t < 480) onTap(G);
     G = null;
   } else if (ptrs.size === 1) {
     const p = [...ptrs.values()][0];
-    G.pinch = null; G.sx = p.x; G.sy = p.y; G.ox = view.ox; G.oy = view.oy;
+    G.pinch = null; G.drag = null; G.sx = p.x; G.sy = p.y; G.ox = view.ox; G.oy = view.oy;
   }
 }
 wrap.addEventListener('pointerup', endPtr);
@@ -673,15 +710,18 @@ function hitRoom(cx, cy) {
   return roomAt(x, y);
 }
 function onTap(g) {
-  if (placing) {
-    const rect = wrap.getBoundingClientRect();
-    const [x, y] = toWorld(g.sx - rect.left, g.sy - rect.top);
-    const rm = roomAt(x, y);
-    if (!rm) { toast('Bitte innerhalb der Wohnung tippen'); return; }
-    const d = BY[placing];
-    S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +x.toFixed(2), y: +y.toFixed(2), room: rm.id });
-    d.x = x; d.y = y; d.room = rm.id; saveSettings();
-    toast(`${d.name} → ${rm.name}`); stopPlacing(); dirty = true; return;
+  if (editMode) {
+    if (g.bid) { editDevice(g.bid); return; }
+    if (placing) {
+      const rect = wrap.getBoundingClientRect(), d = BY[placing];
+      const [x, y] = toWorld(g.sx - rect.left, g.sy - rect.top);
+      const rm = roomAt(x, y);
+      if (!rm) { toast('Bitte innerhalb der Wohnung tippen'); return; }
+      S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +x.toFixed(2), y: +y.toFixed(2), room: rm.id });
+      d.x = x; d.y = y; d.room = rm.id; saveSettings();
+      toast(`${d.name} → ${rm.name}`); placing = null; editBanner(); refresh();
+    }
+    return;
   }
   if (g.bid) {
     const d = BY[g.bid];
@@ -691,32 +731,46 @@ function onTap(g) {
   const rm = hitRoom(g.sx, g.sy);
   if (rm) openRoom(rm.id);
 }
-$('#rotL').innerHTML = ic('rotL'); $('#rotR').innerHTML = ic('rotR'); $('#recenter').innerHTML = ic('center');
+$('#rotL').innerHTML = ic('rotL'); $('#rotR').innerHTML = ic('rotR'); $('#recenter').innerHTML = ic('center'); $('#editBtn').innerHTML = ic('pencil');
 $('#rotL').onclick = () => { view.rot = (view.rot + 3) % 4; fitView(); };
 $('#rotR').onclick = () => { view.rot = (view.rot + 1) % 4; fitView(); };
 $('#recenter').onclick = () => fitView();
+$('#editBtn').onclick = () => editMode ? stopEdit() : startEdit();
 
-/* Position setzen */
-let placing = null;
-function startPlacing(id) {
-  placing = id; closeSheet(); showTab('v-plan');
-  const b = $('#placeBanner'); b.classList.remove('hidden');
-  b.innerHTML = `<span>Tippe auf die neue Position von „${BY[id].name}“</span><button>Abbrechen</button>`;
-  b.querySelector('button').onclick = stopPlacing; dirty = true;
+/* Bearbeiten-Modus */
+let editMode = false, placing = null;
+function startEdit(selId) {
+  editMode = true; placing = selId || null;
+  closeSheet(); if (curTab !== 'v-plan') showTab('v-plan');
+  $('#editBtn').classList.add('active'); overlay.classList.add('editing');
+  editBanner(); refresh();
 }
-function stopPlacing() { placing = null; $('#placeBanner').classList.add('hidden'); dirty = true; }
+function stopEdit() {
+  editMode = false; placing = null;
+  $('#editBtn').classList.remove('active'); overlay.classList.remove('editing');
+  $('#placeBanner').classList.add('hidden'); refresh();
+}
+function editBanner() {
+  const b = $('#placeBanner'); b.classList.remove('hidden');
+  const txt = placing ? `„${BY[placing]?.name}“ ziehen oder auf die neue Stelle tippen` : 'Geräte ziehen zum Verschieben · antippen zum Bearbeiten';
+  b.innerHTML = `<span>${esc(txt)}</span><div class="bb"><button id="ebAdd">${ic('plus')}</button><button id="ebDone">Fertig</button></div>`;
+  $('#ebAdd').onclick = () => addDevice();
+  $('#ebDone').onclick = stopEdit;
+}
+function startPlacing(id) { startEdit(id); }
 
 /* =====================================================================
    UI: Kopf, Chips, Schnellaktionen
    ===================================================================== */
 const STATUS_DEF = {
-  solar: { name: 'Solarleistung', ic: 'sun', v: () => fmtW(BY.sol?.st.pv || 0) },
-  akku: { name: 'Akku Solarbank', ic: 'battery', v: () => Math.round(BY.sol?.st.soc || 0) + ' %' },
+  solar: { name: 'Solarleistung', ic: 'sun', v: () => fmtW(SOL()?.st.pv || 0) },
+  akku: { name: 'Akku Solarbank', ic: 'battery', v: () => (SOL() ? Math.round(SOL().st.soc) + ' %' : '–') },
   verbrauch: { name: 'Verbrauch jetzt', ic: 'bolt', v: () => fmtW(sim.cons) },
   netz: { name: 'Netzbezug / Einspeisung', ic: 'grid2', v: () => sim.grid >= 0 ? 'Netz ' + fmtW(sim.grid) : 'Einspeisung ' + fmtW(-sim.grid) },
   innen: { name: 'Innentemperatur', ic: 'thermo', v: () => { const t = DEV.filter(d => d.type === 'thermostat' || d.type === 'motion').map(d => d.type === 'thermostat' ? d.st.cur : d.st.temp); return fmt1(t.reduce((a, b) => a + b, 0) / t.length) + ' °C'; } },
   lichter: { name: 'Lichter an', ic: 'bulb', v: () => DEV.filter(d => (d.type === 'light' || d.type === 'switch') && d.st.on).length + ' an' },
   bewegung: { name: 'Letzte Bewegung', ic: 'motion', v: () => { const m = DEV.filter(d => d.type === 'motion' && d.st.last).sort((a, b) => b.st.last - a.st.last)[0]; return m ? `${roomName(m.room)} ${hhmm(m.st.last)}` : '–'; } },
+  offen: { name: 'Offene Fenster/Türen (nur wenn vorhanden)', ic: 'contact', v: () => { const n = DEV.filter(d => d.type === 'contact' && d.st.open).length; return n ? n + ' offen' : null; } },
   warnung: { name: 'Hinweise (nur wenn vorhanden)', ic: 'warn', v: () => { const n = warnings().length; return n ? n + (n === 1 ? ' Hinweis' : ' Hinweise') : null; } },
 };
 function renderChips() {
@@ -894,6 +948,12 @@ function openDevice(d) {
     mount = r => $('#toEnergy', r).onclick = () => { closeSheet(); showTab('v-energy'); };
     upd = () => { $('#sp').textContent = fmtW(d.st.pv); $('#ss').textContent = Math.round(d.st.soc) + ' %'; $('#so').textContent = fmtW(d.st.out); $('#sy').textContent = fmt1(todayYield()) + ' kWh'; };
   }
+  if (d.type === 'contact') {
+    h += `<div class="stats"><div class="stat"><span>Status</span><b data-val="${d.id}"></b></div><div class="stat"><span>Batterie</span><b id="cb"></b></div></div>
+      <div class="ctl"><div class="ctlrow"><b>Demo: geöffnet</b><label class="tog"><input type="checkbox" id="cc"><span></span></label></div></div>`;
+    mount = r => $('#cc', r).onchange = e => setDev(d.id, { open: e.target.checked });
+    upd = () => { $('#cc').checked = !!d.st.open; $('#cb').textContent = d.st.bat + ' %'; };
+  }
   h += `<div class="sub" style="text-align:center;margin-top:14px">Demo-Gerät · ${TYPE_NAME[d.type]}</div>`;
   openSheet(h, mount, () => { updateValues($('#sheetBody')); upd && upd(); });
 }
@@ -959,7 +1019,7 @@ function renderEnergy() {
 }
 function updateEnergy() {
   if (curTab !== 'v-energy' || !$('#eS')) return;
-  const s = BY.sol.st;
+  const s = SOL()?.st || { pv: 0, soc: 0, out: 0 };
   $('#eS').textContent = fmtW(s.pv); $('#eSy').textContent = 'Heute ' + fmt1(todayYield()) + ' kWh';
   $('#eB').textContent = Math.round(s.soc) + ' %'; $('#eBb').style.width = s.soc + '%';
   $('#eC').textContent = fmtW(sim.cons);
@@ -980,7 +1040,7 @@ function drawChart() {
     const t = new Date(d0.getTime() + hh * 3600000);
     solar.push([hh, pvAt(t)]); cons.push([hh, consModel(hh, t.getTime() / 1000)]);
   }
-  solar.push([hnow, BY.sol.st.pv]); cons.push([hnow, sim.cons]);
+  solar.push([hnow, SOL()?.st.pv || 0]); cons.push([hnow, sim.cons]);
   const ymax = Math.max(400, ...solar.map(p => p[1]), ...cons.map(p => p[1])) * 1.1;
   const X = hh => pl + hh / 24 * (w - pl - pr), Y = v => pt + (1 - v / ymax) * (h - pt - pb);
   const path = arr => arr.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('');
@@ -1037,7 +1097,9 @@ function renderAdmin() {
   <div class="card">${S.quick.map((q, i) => `<div class="row" data-qe="${i}"><div class="ricon">${ic(q.icon)}</div><div class="rtxt"><b>${esc(q.name)}</b><span>${Object.values(q.acts || {}).filter(Boolean).length} Geräte</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
     <div class="row" id="qNew"><div class="ricon">${ic('plus')}</div><div class="rtxt"><b>Neue Schnellaktion</b></div></div></div>
   <div class="sectiontitle">Geräte</div>
-  <div class="card">${DEV.map(d => `<div class="row" data-de="${d.id}"><div class="ricon">${ic(TYPE_IC[d.type])}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)} · ${d.brand}${d.hidden ? ' · ausgeblendet' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}</div>
+  <div class="card">${DEV.map(d => `<div class="row" data-de="${d.id}"><div class="ricon">${ic(TYPE_IC[d.type])}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)} · ${d.brand}${d.hidden ? ' · ausgeblendet' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
+    <div class="row" id="dNew"><div class="ricon">${ic('plus')}</div><div class="rtxt"><b>Gerät hinzufügen</b></div></div>
+    <div class="row" id="dEditPlan"><div class="ricon">${ic('pencil')}</div><div class="rtxt"><b>Im Grundriss verschieben</b><span>Bearbeiten-Modus öffnen</span></div></div></div>
   <div class="sectiontitle">Grundriss</div>
   <div class="card"><div class="row"><div class="ricon">${ic('home')}</div><div class="rtxt"><b>Wohnung</b><span>1 Etage · ${FLOOR.rooms.length} Bereiche</span></div></div>
     <div class="note">Grundriss-Editor, weitere Etagen und Import deines LiDAR-Scans kommen in Version 0.2.</div></div>
@@ -1048,8 +1110,15 @@ function renderAdmin() {
     <div class="field col"><label>Zugriffstoken</label><input type="password" id="aHaTok" placeholder="Langlebiges Zugriffstoken" value="${esc(S.ha.token)}"></div>
     <div class="note">Die Verbindung wird erst nach der Home-Assistant-Einrichtung aktiv. Bis dahin laufen alle Geräte als Demo.</div>
   </div>
+  <div class="sectiontitle">Sicherheit</div>
+  <div class="card"><div class="row" id="aPin"><div class="ricon">${ic('lock')}</div><div class="rtxt"><b>PIN ändern</b><span>Wird bei jedem Öffnen abgefragt</span></div><span class="chev">${ic('chev')}</span></div></div>
   <div class="sectiontitle">Daten</div>
-  <div class="card"><div class="field"><button class="btn danger" id="aReset" style="width:100%">Alle Einstellungen zurücksetzen</button></div></div>
+  <div class="card">
+    <div class="row" id="aExp"><div class="ricon">${ic('download')}</div><div class="rtxt"><b>Einstellungen exportieren</b><span>Geräte, Positionen, Schnellaktionen (ohne PIN)</span></div></div>
+    <div class="row" id="aImp"><div class="ricon">${ic('upload')}</div><div class="rtxt"><b>Einstellungen importieren</b><span>Aus einer exportierten Datei</span></div></div>
+    <input type="file" id="aImpFile" accept=".json,application/json" class="hidden">
+    <div class="field"><button class="btn danger" id="aReset" style="width:100%">Alle Einstellungen zurücksetzen</button></div>
+    <div class="note">Zurücksetzen stellt auch gelöschte Standardgeräte wieder her. Die PIN bleibt erhalten.</div></div>
   <div class="foot">${esc(S.appName)} · Version ${VERSION} (Demo)</div>`;
 
   const save = () => { saveSettings(); renderHeader(); renderChips(); renderQuick(); };
@@ -1071,12 +1140,19 @@ function renderAdmin() {
   el.querySelectorAll('[data-qe]').forEach(r => r.onclick = () => editQuick(+r.dataset.qe));
   $('#qNew').onclick = () => { S.quick.push({ id: 'q_' + Date.now(), name: 'Neue Aktion', icon: 'star', acts: {} }); save(); editQuick(S.quick.length - 1); };
   el.querySelectorAll('[data-de]').forEach(r => r.onclick = () => editDevice(r.dataset.de));
+  $('#dNew').onclick = () => addDevice();
+  $('#dEditPlan').onclick = () => startEdit();
+  $('#aPin').onclick = () => changePin();
+  $('#aExp').onclick = () => exportSettings();
+  $('#aImp').onclick = () => $('#aImpFile').click();
+  $('#aImpFile').onchange = e => { const f = e.target.files[0]; if (f) importSettings(f); e.target.value = ''; };
   $('#aHaUrl').onchange = e => { S.ha.url = e.target.value.trim(); saveSettings(); };
   $('#aHaTok').onchange = e => { S.ha.token = e.target.value.trim(); saveSettings(); };
   $('#aReset').onclick = () => {
     if (!confirm('Alle Einstellungen auf die Standardwerte zurücksetzen?')) return;
+    const pin = S.pin;
     try { localStorage.removeItem(LS); } catch (e) {}
-    loadSettings(); buildDevices(); buildOverlay(); save(); renderAdmin(); updateScene(); dirty = true; toast('Zurückgesetzt');
+    loadSettings(); S.pin = pin; BY = {}; rebuild(); save(); renderAdmin(); updateScene(); toast('Zurückgesetzt');
   };
 }
 function editQuick(i) {
@@ -1100,23 +1176,124 @@ function editQuick(i) {
   });
   $('#sheet').addEventListener('transitionend', () => { if (!$('#sheet').classList.contains('on') && curTab === 'v-admin') renderAdmin(); }, { once: true });
 }
+const BRANDS = ['Philips Hue', 'Bseed', 'Refoss', 'Eightree', 'Sonoff', 'Eufy', 'Anker', 'Sonstige'];
+const NEW_TYPES = ['light', 'switch', 'cover', 'thermostat', 'plug', 'motion', 'presence', 'contact', 'camera', 'solar'];
+const TYPE_DEF = {
+  light: { brand: 'Philips Hue', model: 'Lampe', radius: 3, st: { on: false, bri: 80, color: '#ffe0b5' } },
+  switch: { brand: 'Bseed', model: 'Lichtschalter', radius: 2.6, watt: 20, st: { on: false } },
+  cover: { brand: 'Bseed', model: 'Rollladen-Schalter', st: { pos: 100, target: 100 } },
+  thermostat: { brand: 'Refoss', model: 'Thermostat', st: { mode: 'heat', target: 21, cur: 20.6, floor: 24 } },
+  plug: { brand: 'Eightree', model: 'Steckdose', watt: 40, st: { on: false, w: 0, today: 0 } },
+  motion: { brand: 'Philips Hue', model: 'Motion Sensor', st: { motion: false, last: null, temp: 21, lux: 20, bat: 100 } },
+  presence: { brand: 'Sonoff', model: 'Präsenzmelder', st: { occ: false, since: null } },
+  contact: { brand: 'Sonstige', model: 'Kontakt', st: { open: false, bat: 100 } },
+  camera: { brand: 'Eufy', model: 'Kamera', st: { online: true, last: null } },
+  solar: { brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 50, out: 200, today: 0 } },
+};
+const WINDOWS = () => FLOOR.walls.filter(w => w.id).map(w => [w.id, (roomAt((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2 + (w.face === 'S' ? -0.4 : 0.4))?.name || '') + (w.kind === 'glassdoor' ? ' · Terrassentür' : ' · Fenster')]);
+function roomCenter(rid) {
+  const q = ROOMS[rid].rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a);
+  return [(q[0] + q[2]) / 2 + (Math.random() - 0.5) * 0.6, (q[1] + q[3]) / 2 + (Math.random() - 0.5) * 0.6];
+}
+function rebuild() { buildDevices(); buildOverlay(); sim.cons = consumption(); refresh(); if (curTab === 'v-admin') renderAdmin(); }
+
 function editDevice(id) {
-  const d = BY[id];
-  const h = shead(TYPE_IC[d.type], d.name, `${TYPE_NAME[d.type]} · ${d.brand} ${d.model || ''}`) + `
+  const d = BY[id]; if (!d) return;
+  const isLight = d.type === 'light';
+  const h = shead(TYPE_IC[d.type], d.name, `${TYPE_NAME[d.type]} · ${d.brand}`) + `
     <div class="card">
       <div class="field"><label>Name</label><input type="text" id="dName" value="${esc(d.name)}"></div>
       <div class="field"><label>Raum</label><select id="dRoom">${opt(FLOOR.rooms.map(r => [r.id, r.name]), d.room)}</select></div>
+      <div class="field"><label>Marke</label><select id="dBrand">${opt(BRANDS.map(b => [b, b]), BRANDS.includes(d.brand) ? d.brand : 'Sonstige')}</select></div>
+      ${isLight ? `<div class="field"><label>Farbig (sonst nur Weißtöne)</label><label class="tog"><input type="checkbox" id="dColor" ${d.color ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
       <div class="field"><label>Im Grundriss anzeigen</label><label class="tog"><input type="checkbox" id="dShow" ${d.hidden ? '' : 'checked'}><span></span></label></div>
     </div>
-    <button class="btn primary" id="dPlace" style="width:100%">${ic('pin')} Position im Grundriss setzen</button>`;
+    <div class="btnrow"><button class="btn primary" id="dPlace">${ic('pin')} Verschieben</button><button class="btn danger" id="dDel">${ic('trash')} Löschen</button></div>`;
   openSheet(h, r => {
     const o = () => (S.devices[id] = S.devices[id] || {});
-    $('#dName', r).onchange = e => { d.name = o().name = e.target.value.trim() || d.name; saveSettings(); };
-    $('#dRoom', r).onchange = e => { d.room = o().room = e.target.value; saveSettings(); dirty = true; };
-    $('#dShow', r).onchange = e => { d.hidden = o().hidden = !e.target.checked; saveSettings(); dirty = true; };
-    $('#dPlace', r).onclick = () => startPlacing(id);
+    $('#dName', r).onchange = e => { d.name = o().name = e.target.value.trim() || d.name; saveSettings(); rebuild(); };
+    $('#dRoom', r).onchange = e => {
+      const [x, y] = roomCenter(e.target.value);
+      Object.assign(o(), { room: e.target.value, x: +x.toFixed(2), y: +y.toFixed(2) }); saveSettings(); rebuild();
+    };
+    $('#dBrand', r).onchange = e => { o().brand = e.target.value; saveSettings(); rebuild(); };
+    const c = $('#dColor', r); if (c) c.onchange = e => { o().color = e.target.checked; saveSettings(); rebuild(); };
+    const w = $('#dWin', r); if (w) w.onchange = e => { o().window = e.target.value || null; saveSettings(); rebuild(); };
+    $('#dShow', r).onchange = e => { o().hidden = !e.target.checked; saveSettings(); rebuild(); };
+    $('#dPlace', r).onclick = () => startEdit(id);
+    $('#dDel', r).onclick = () => deleteDevice(id);
   });
   $('#sheet').addEventListener('transitionend', () => { if (!$('#sheet').classList.contains('on') && curTab === 'v-admin') renderAdmin(); }, { once: true });
+}
+function deleteDevice(id) {
+  const d = BY[id];
+  if (!confirm(`„${d.name}“ (${roomName(d.room)}) löschen?`)) return;
+  if (DEVICES.some(x => x.id === id)) S.deleted.push(id);
+  else S.customDevices = S.customDevices.filter(x => x.id !== id);
+  delete S.devices[id];
+  for (const q of S.quick) if (q.acts) delete q.acts[id];
+  saveSettings(); closeSheet(); if (placing === id) placing = null; rebuild(); if (editMode) editBanner();
+  toast('Gerät gelöscht');
+}
+function addDevice() {
+  const types = NEW_TYPES.map(t => [t, TYPE_NAME[t]]);
+  const h = shead('plus', 'Gerät hinzufügen', 'Dummy-Gerät für die Planung') + `
+    <div class="card">
+      <div class="field"><label>Typ</label><select id="nType">${opt(types, 'light')}</select></div>
+      <div class="field"><label>Marke</label><select id="nBrand">${opt(BRANDS.map(b => [b, b]), 'Philips Hue')}</select></div>
+      <div class="field"><label>Name</label><input type="text" id="nName" value="Licht"></div>
+      <div class="field"><label>Raum</label><select id="nRoom">${opt(FLOOR.rooms.map(r => [r.id, r.name]), 'wohnen')}</select></div>
+      <div class="field" id="nWinRow" style="display:none"><label>Fenster</label><select id="nWin">${opt([['', '— keins'], ...WINDOWS()], '')}</select></div>
+    </div>
+    <button class="btn primary" id="nGo" style="width:100%">Hinzufügen &amp; im Grundriss platzieren</button>`;
+  openSheet(h, r => {
+    let nameTouched = false;
+    $('#nName', r).oninput = () => nameTouched = true;
+    $('#nType', r).onchange = e => {
+      const t = e.target.value;
+      $('#nBrand', r).value = TYPE_DEF[t].brand;
+      if (!nameTouched) $('#nName', r).value = TYPE_NAME[t];
+      $('#nWinRow', r).style.display = t === 'cover' ? '' : 'none';
+    };
+    $('#nGo', r).onclick = () => {
+      const t = $('#nType', r).value, room = $('#nRoom', r).value, def = deep(TYPE_DEF[t]);
+      const [x, y] = roomCenter(room);
+      const dev = Object.assign(def, {
+        id: 'u_' + Date.now().toString(36), type: t, name: $('#nName', r).value.trim() || TYPE_NAME[t],
+        room, x: +x.toFixed(2), y: +y.toFixed(2), brand: $('#nBrand', r).value });
+      if (t === 'light') dev.color = dev.brand === 'Philips Hue';
+      if (t === 'cover') dev.window = $('#nWin', r).value || null;
+      S.customDevices.push(dev); saveSettings(); rebuild();
+      startEdit(dev.id); toast(`${dev.name} hinzugefügt`);
+    };
+  });
+}
+
+/* ---------------- Export / Import ---------------- */
+async function exportSettings() {
+  const data = Object.assign({}, S); delete data.pin;
+  const txt = JSON.stringify({ app: 'wohnwerk', version: VERSION, exported: new Date().toISOString(), settings: data }, null, 2);
+  const name = `wohnwerk-einstellungen-${new Date().toISOString().slice(0, 10)}.json`;
+  try {
+    const file = new File([txt], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' })); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function importSettings(file) {
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const j = JSON.parse(fr.result); const data = j.settings || j;
+      if (!data || typeof data !== 'object' || !Array.isArray(data.quick)) throw new Error('format');
+      if (!confirm('Einstellungen aus der Datei übernehmen? Die aktuellen Einstellungen werden ersetzt (die PIN bleibt).')) return;
+      const pin = S.pin; S = Object.assign(deep(DEFAULTS), data); S.pin = pin;
+      saveSettings(); loadSettings(); BY = {}; rebuild(); renderQuick(); renderHeader(); updateScene(); toast('Einstellungen importiert');
+    } catch (e) { toast('Datei konnte nicht gelesen werden'); }
+  };
+  fr.readAsText(file);
 }
 
 /* ---------------- Toast & Refresh ---------------- */
@@ -1135,6 +1312,157 @@ function refresh() {
   });
 }
 
+/* =====================================================================
+   PIN-Sperre – bei jedem Öffnen
+   ===================================================================== */
+const SHA_K = new Uint32Array(64), SHA_H = new Uint32Array(8);
+(function () {
+  const frac = x => ((x - Math.floor(x)) * 4294967296) >>> 0;
+  let n = 2, i = 0;
+  while (i < 64) {
+    let prime = true; for (let f = 2; f * f <= n; f++) if (n % f === 0) { prime = false; break; }
+    if (prime) { if (i < 8) SHA_H[i] = frac(Math.pow(n, 1 / 2)); SHA_K[i++] = frac(Math.pow(n, 1 / 3)); }
+    n++;
+  }
+})();
+function sha256(msg) {
+  const H = new Uint32Array(SHA_H), bytes = new TextEncoder().encode(msg);
+  const l = bytes.length, bl = ((l + 9 + 63) >> 6) << 6, buf = new Uint8Array(bl);
+  buf.set(bytes); buf[l] = 0x80;
+  const dv = new DataView(buf.buffer); dv.setUint32(bl - 4, (l * 8) >>> 0); dv.setUint32(bl - 8, Math.floor(l / 0x20000000));
+  const w = new Uint32Array(64);
+  for (let o = 0; o < bl; o += 64) {
+    for (let t = 0; t < 16; t++) w[t] = dv.getUint32(o + t * 4);
+    for (let t = 16; t < 64; t++) {
+      const a = w[t - 15], b = w[t - 2];
+      const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+      const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let t = 0; t < 64; t++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const t1 = (h + S1 + ((e & f) ^ (~e & g)) + SHA_K[t] + w[t]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+  }
+  return [...H].map(x => x.toString(16).padStart(8, '0')).join('');
+}
+function hashPin(pin, salt) { let h = salt + ':' + pin; for (let i = 0; i < 4000; i++) h = sha256(h + salt); return h; }
+const LOCK_LS = 'wohnwerk.lock.v1';
+const lockState = () => { try { return JSON.parse(localStorage.getItem(LOCK_LS) || '{}'); } catch (e) { return {}; } };
+const setLockState = o => { try { localStorage.setItem(LOCK_LS, JSON.stringify(o)); } catch (e) {} };
+
+const PAD = { mode: null, buf: '', first: null, cancel: false };
+const lockEl = document.createElement('div');
+lockEl.id = 'lock'; lockEl.className = 'lock hidden';
+lockEl.innerHTML = `<div class="lockin">
+  <div class="lic">${ic('lock')}</div>
+  <h2 id="lkTitle"></h2><div class="sub" id="lkSub"></div>
+  <div class="dots" id="lkDots"></div><div class="lkerr" id="lkErr"></div>
+  <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}
+    <button data-k="x" class="ghost" id="lkCancel">Abbr.</button><button data-k="0">0</button><button data-k="b" class="ghost">${ic('back')}</button></div>
+  <button class="lkok" id="lkOk">Weiter</button>
+  <button class="lklink" id="lkForgot">PIN vergessen?</button>
+</div>`;
+document.body.appendChild(lockEl);
+
+function showPad(mode, opts = {}) {
+  PAD.mode = mode; PAD.buf = ''; PAD.cancel = !!opts.cancel;
+  if (mode === 'setup') PAD.first = null;
+  const T = {
+    unlock: [S.appName, 'PIN eingeben'],
+    old: ['PIN ändern', 'Aktuelle PIN eingeben'],
+    setup: [opts.cancel ? 'Neue PIN' : 'PIN festlegen', '4 bis 6 Ziffern'],
+    confirm: ['PIN bestätigen', 'Noch einmal eingeben'],
+  }[mode];
+  $('#lkTitle').textContent = T[0]; $('#lkSub').textContent = T[1];
+  $('#lkErr').textContent = opts.err || '';
+  $('#lkForgot').classList.toggle('hidden', mode !== 'unlock');
+  $('#lkCancel').style.visibility = PAD.cancel ? 'visible' : 'hidden';
+  lockEl.classList.remove('hidden');
+  document.activeElement?.blur?.();
+  padDraw(); lockoutTick();
+}
+function padDraw() {
+  const n = PAD.mode === 'unlock' || PAD.mode === 'old' ? (S.pin?.len || 4) : PAD.mode === 'confirm' ? PAD.first.length : Math.max(4, PAD.buf.length);
+  $('#lkDots').innerHTML = Array.from({ length: PAD.mode === 'setup' ? 6 : n }, (_, i) =>
+    `<i class="${i < PAD.buf.length ? 'f' : ''} ${PAD.mode === 'setup' && i >= 4 ? 'opt' : ''}"></i>`).join('');
+  $('#lkOk').classList.toggle('hidden', PAD.mode !== 'setup');
+  $('#lkOk').disabled = PAD.buf.length < 4;
+}
+let lockTimer = null;
+function lockoutTick() {
+  clearInterval(lockTimer);
+  const upd = () => {
+    const st = lockState(), left = Math.ceil(((st.until || 0) - Date.now()) / 1000);
+    const blocked = (PAD.mode === 'unlock' || PAD.mode === 'old') && left > 0;
+    lockEl.classList.toggle('blocked', blocked);
+    if (blocked) $('#lkErr').textContent = `Zu viele Fehlversuche – warte ${left >= 60 ? Math.ceil(left / 60) + ' min' : left + ' s'}`;
+    else if (lockEl.classList.contains('wasblocked')) { $('#lkErr').textContent = ''; }
+    lockEl.classList.toggle('wasblocked', blocked);
+    if (!blocked) clearInterval(lockTimer);
+  };
+  upd(); lockTimer = setInterval(upd, 1000);
+}
+function padKey(k) {
+  if (lockEl.classList.contains('blocked')) return;
+  if (k === 'x') { if (PAD.cancel) hidePad(); return; }
+  if (k === 'b') { PAD.buf = PAD.buf.slice(0, -1); padDraw(); return; }
+  if (k === 'ok') { if (PAD.mode === 'setup' && PAD.buf.length >= 4) { PAD.first = PAD.buf; showPad('confirm', { cancel: PAD.cancel }); } return; }
+  if (!/^\d$/.test(k) || PAD.buf.length >= 6) return;
+  PAD.buf += k; $('#lkErr').textContent = ''; padDraw();
+  if ((PAD.mode === 'unlock' || PAD.mode === 'old') && PAD.buf.length === S.pin.len) setTimeout(checkPin, 120);
+  if (PAD.mode === 'setup' && PAD.buf.length === 6) setTimeout(() => padKey('ok'), 120);
+  if (PAD.mode === 'confirm' && PAD.buf.length === PAD.first.length) setTimeout(confirmPin, 120);
+}
+function shake(msg) {
+  $('#lkErr').textContent = msg; PAD.buf = ''; padDraw();
+  const d = $('#lkDots'); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake');
+  navigator.vibrate?.(120);
+}
+function checkPin() {
+  if (hashPin(PAD.buf, S.pin.salt) === S.pin.hash) {
+    setLockState({ fails: 0, until: 0 });
+    if (PAD.mode === 'old') showPad('setup', { cancel: true }); else hidePad();
+    return;
+  }
+  const st = lockState(); st.fails = (st.fails || 0) + 1;
+  if (st.fails >= 5) st.until = Date.now() + Math.min(900, 30 * Math.pow(2, st.fails - 5)) * 1000;
+  setLockState(st);
+  shake(st.fails >= 5 ? '' : `Falsche PIN (${5 - st.fails} Versuche bis zur Wartezeit)`);
+  lockoutTick();
+}
+function confirmPin() {
+  if (PAD.buf !== PAD.first) { showPad('setup', { cancel: PAD.cancel, err: 'Die PINs stimmen nicht überein – bitte neu festlegen' }); return; }
+  const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const changed = !!S.pin;
+  S.pin = { salt, hash: hashPin(PAD.buf, salt), len: PAD.buf.length }; saveSettings();
+  setLockState({ fails: 0, until: 0 });
+  hidePad(); toast(changed ? 'PIN geändert' : 'PIN festgelegt');
+}
+function hidePad() { lockEl.classList.add('hidden'); PAD.mode = null; PAD.buf = ''; }
+function lockNow() { if (S.pin && PAD.mode !== 'setup' && PAD.mode !== 'confirm') showPad('unlock'); }
+function changePin() { showPad('old', { cancel: true }); }
+lockEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-k]'); if (b) padKey(b.dataset.k);
+});
+$('#lkOk').onclick = () => padKey('ok');
+$('#lkForgot').onclick = () => {
+  if (!confirm('PIN vergessen?\n\nDann wird die App auf diesem Gerät komplett zurückgesetzt – alle Einstellungen, Geräte-Positionen und Schnellaktionen gehen verloren (außer du hast sie exportiert).')) return;
+  try { localStorage.removeItem(LS); localStorage.removeItem(LOCK_LS); } catch (e) {}
+  location.reload();
+};
+document.addEventListener('keydown', e => {
+  if (lockEl.classList.contains('hidden')) return;
+  if (/^\d$/.test(e.key)) padKey(e.key); else if (e.key === 'Backspace') padKey('b'); else if (e.key === 'Enter') padKey('ok');
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) lockNow(); });
+window.addEventListener('pageshow', e => { if (e.persisted) lockNow(); });
+
 /* ---------------- Start ---------------- */
 function seedLog() {
   const n = new Date(), base = n.getTime();
@@ -1152,3 +1480,4 @@ simTick();
 setInterval(simTick, 2000);
 setInterval(() => { if (curTab === 'v-energy') drawChart(); }, 60000);
 requestAnimationFrame(loop);
+if (S.pin) showPad('unlock'); else showPad('setup');

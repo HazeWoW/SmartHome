@@ -207,3 +207,37 @@ input[type=range]::-moz-range-progress{height:34px;border-radius:12px;background
 .toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 12px);transform:translate(-50%,-140%);background:var(--text);color:var(--bg);
   padding:10px 16px;border-radius:999px;font-weight:600;font-size:14px;z-index:30;transition:transform .3s;white-space:nowrap}
 .toast.on{transform:translate(-50%,0)}
+
+/* v0.2: Bearbeiten-Modus */
+.round.active{background:var(--accent);color:#fff}
+.overlay.editing .badge .dot{outline:2px dashed var(--accent);outline-offset:2px}
+.overlay.editing .badge{cursor:grab}
+.placebanner .bb{display:flex;gap:6px;flex:none}
+.placebanner .bb button{display:grid;place-items:center;min-width:36px;height:34px}
+.placebanner .bb svg.ic{width:18px;height:18px}
+.badge.contact.on .dot{background:var(--warn);color:#fff}
+
+/* v0.2: PIN-Sperre */
+.lock{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:center;justify-content:center;
+  padding:calc(env(safe-area-inset-top) + 20px) 24px calc(env(safe-area-inset-bottom) + 20px)}
+.lockin{width:100%;max-width:330px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.lic{width:56px;height:56px;border-radius:18px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent);margin-bottom:14px}
+.lic svg.ic{width:28px;height:28px}
+.lock h2{margin:0;font-size:22px;letter-spacing:-.01em}
+.lock .sub{margin-top:4px}
+.dots{display:flex;gap:14px;margin:26px 0 10px;min-height:16px}
+.dots i{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 2px var(--muted) inset;transition:background .12s}
+.dots i.opt{opacity:.45}
+.dots i.f{background:var(--text);box-shadow:none;opacity:1}
+.dots.shake{animation:shake .4s}
+@keyframes shake{20%,60%{transform:translateX(-9px)}40%,80%{transform:translateX(9px)}}
+.lkerr{min-height:20px;color:var(--warn);font-size:13.5px;font-weight:600;margin-bottom:12px}
+.pad{display:grid;grid-template-columns:repeat(3,76px);gap:14px 22px;justify-content:center}
+.pad button{width:76px;height:76px;border-radius:50%;background:var(--surface);box-shadow:0 0 0 1px var(--line);font-size:30px;font-weight:500;display:grid;place-items:center}
+.pad button:active{background:var(--surface2);transform:scale(.95)}
+.pad button.ghost{background:none;box-shadow:none;font-size:15px;font-weight:600;color:var(--muted)}
+.pad button.ghost svg.ic{width:26px;height:26px}
+.lock.blocked .pad{opacity:.35;pointer-events:none}
+.lkok{margin-top:18px;padding:12px 36px;border-radius:14px;background:var(--accent);color:#fff;font-weight:700}
+.lkok:disabled{opacity:.4}
+.lklink{margin-top:16px;color:var(--accent);font-weight:600;font-size:14px}
