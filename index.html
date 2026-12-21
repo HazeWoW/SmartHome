@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Wohnwerk">
+<meta name="theme-color" content="#eef1f5">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>Wohnwerk</title>
+</head>
+<body>
+<div id="app">
+
+  <!-- GRUNDRISS -->
+  <section class="view active" id="v-plan">
+    <header class="top">
+      <div class="titlerow">
+        <div>
+          <h1 id="appTitle">Wohnwerk</h1>
+          <div class="sub" id="clockLine">–</div>
+        </div>
+        <span class="tag">DEMO</span>
+      </div>
+      <div class="chips" id="statusChips"></div>
+      <div class="quick" id="quickBar"></div>
+    </header>
+    <div class="planwrap" id="planWrap">
+      <canvas id="plan"></canvas>
+      <div class="overlay" id="overlay"></div>
+      <div class="floortabs" id="floorTabs"></div>
+      <div class="planctl">
+        <button class="round" id="rotL" aria-label="Links drehen"></button>
+        <button class="round" id="rotR" aria-label="Rechts drehen"></button>
+        <button class="round" id="recenter" aria-label="Zentrieren"></button>
+      </div>
+      <button class="timepill" id="timePill"></button>
+      <div class="placebanner hidden" id="placeBanner"></div>
+    </div>
+  </section>
+
+  <!-- RÄUME -->
+  <section class="view" id="v-rooms">
+    <header class="top plain"><h1>Räume</h1></header>
+    <div class="scroll" id="roomsList"></div>
+  </section>
+
+  <!-- ENERGIE -->
+  <section class="view" id="v-energy">
+    <header class="top plain"><h1>Energie</h1></header>
+    <div class="scroll" id="energyView"></div>
+  </section>
+
+  <!-- VERLAUF -->
+  <section class="view" id="v-log">
+    <header class="top plain"><h1>Verlauf</h1></header>
+    <div class="filterrow" id="logFilter"></div>
+    <div class="scroll" id="logList"></div>
+  </section>
+
+  <!-- VERWALTUNG -->
+  <section class="view" id="v-admin">
+    <header class="top plain"><h1>Verwaltung</h1></header>
+    <div class="scroll" id="adminView"></div>
+  </section>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="v-plan" class="on"><i data-ic="home"></i><span>Grundriss</span></button>
+    <button data-tab="v-rooms"><i data-ic="grid"></i><span>Räume</span></button>
+    <button data-tab="v-energy"><i data-ic="bolt"></i><span>Energie</span></button>
+    <button data-tab="v-log"><i data-ic="clock"></i><span>Verlauf</span></button>
+    <button data-tab="v-admin"><i data-ic="sliders"></i><span>Verwaltung</span></button>
+  </nav>
+</div>
+
+<div class="backdrop" id="backdrop"></div>
+<div class="sheet" id="sheet"><div class="grab"></div><div class="sheetbody" id="sheetBody"></div></div>
+<div class="popover hidden" id="timePop"></div>
+<div class="toast" id="toast"></div>
+
+<script src="plan.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
