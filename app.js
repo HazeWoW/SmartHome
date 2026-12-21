@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1119,6 +1119,9 @@ function renderAdmin() {
     <input type="file" id="aImpFile" accept=".json,application/json" class="hidden">
     <div class="field"><button class="btn danger" id="aReset" style="width:100%">Alle Einstellungen zurücksetzen</button></div>
     <div class="note">Zurücksetzen stellt auch gelöschte Standardgeräte wieder her. Die PIN bleibt erhalten.</div></div>
+  <div class="sectiontitle">Diagnose</div>
+  <div class="card"><div class="field"><label>Berührungspunkte anzeigen</label><label class="tog"><input type="checkbox" id="aTouch" ${touchDebug ? 'checked' : ''}><span></span></label></div>
+    <div class="note">Zeigt einen roten Punkt genau dort, wo das iPhone deine Berührung erkennt. Hilft, falls Tippflächen nicht zu den Knöpfen passen.</div></div>
   <div class="foot">${esc(S.appName)} · Version ${VERSION} (Demo)</div>`;
 
   const save = () => { saveSettings(); renderHeader(); renderChips(); renderQuick(); };
@@ -1143,6 +1146,7 @@ function renderAdmin() {
   $('#dNew').onclick = () => addDevice();
   $('#dEditPlan').onclick = () => startEdit();
   $('#aPin').onclick = () => changePin();
+  $('#aTouch').onchange = e => { touchDebug = e.target.checked; };
   $('#aExp').onclick = () => exportSettings();
   $('#aImp').onclick = () => $('#aImpFile').click();
   $('#aImpFile').onchange = e => { const f = e.target.files[0]; if (f) importSettings(f); e.target.value = ''; };
@@ -1468,6 +1472,30 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) lockNow(); });
 window.addEventListener('pageshow', e => { if (e.persisted) lockNow(); });
+
+/* ---------------- iPhone: Tippflächen stabil halten ----------------
+   iOS verschiebt manchmal die Seite (z. B. nach Tastatur oder Zoom), dann passen
+   Anzeige und Tippflächen nicht mehr zusammen. Die Seite wird darum immer auf 0 gehalten. */
+function resetScroll() {
+  if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+  if (document.scrollingElement && document.scrollingElement.scrollTop) document.scrollingElement.scrollTop = 0;
+}
+window.addEventListener('scroll', resetScroll, { passive: true });
+document.addEventListener('focusout', () => { setTimeout(resetScroll, 60); setTimeout(resetScroll, 400); });
+if (window.visualViewport) { visualViewport.addEventListener('resize', resetScroll); visualViewport.addEventListener('scroll', resetScroll); }
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest('#planWrap')) e.preventDefault(); }, { passive: false });
+
+/* Diagnose: Berührungspunkte anzeigen (Verwaltung → Diagnose) */
+let touchDebug = false;
+document.addEventListener('pointerdown', e => {
+  if (!touchDebug) return;
+  const d = document.createElement('div'); d.className = 'tdot';
+  d.style.left = e.clientX + 'px'; d.style.top = e.clientY + 'px';
+  d.textContent = `scroll ${Math.round(window.scrollY)} · vv ${window.visualViewport ? Math.round(visualViewport.offsetTop) + '/' + visualViewport.scale.toFixed(2) : '-'}`;
+  document.body.appendChild(d); setTimeout(() => d.remove(), 2500);
+}, true);
 
 /* ---------------- Start ---------------- */
 function seedLog() {

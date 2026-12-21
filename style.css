@@ -9,7 +9,7 @@
   --line:rgba(255,255,255,.08); --accent:#5b9bff; --shadow:0 8px 28px rgba(0,0,0,.45); --glass:rgba(21,27,36,.8);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;position:fixed;inset:0;width:100%;overflow:hidden;background:var(--bg);color:var(--text);
+html,body{margin:0;height:100%;width:100%;overflow:hidden;background:var(--bg);color:var(--text);
   font:15px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
   transition:background-color .8s,color .8s;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
 input,select,textarea{-webkit-user-select:text;user-select:text;font:inherit;color:inherit}
@@ -252,3 +252,8 @@ input[type=range]::-moz-range-progress{height:34px;border-radius:12px;background
 .pad button.down{background:var(--surface2);transform:scale(.95)}
 .pad button:active{transform:none}
 .inv{visibility:hidden!important;pointer-events:none}
+
+/* v0.2.2: iPhone-Tippflächen */
+input,select,textarea{font-size:16px!important}
+.tdot{position:fixed;z-index:200;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#ff2d55;
+  box-shadow:0 0 0 3px rgba(255,45,85,.35);pointer-events:none;font-size:10px;font-weight:700;color:#ff2d55;white-space:nowrap;text-indent:20px;line-height:14px}
