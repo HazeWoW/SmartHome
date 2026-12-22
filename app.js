@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.9';
+const VERSION = '0.10';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -44,6 +44,10 @@ const IC = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   chevL: '<path d="M15 6l-6 6 6 6"/>',
+  tv: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  sub: '<rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+  server: '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/>',
+  gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><path d="M12 6v2M6.3 9.3l1.4 1.4M17.7 9.3l-1.4 1.4"/>',
   euro: '<path d="M17.5 6.5A6.5 6.5 0 1 0 17.5 17.5"/><path d="M4 10.5h9M4 13.5h9"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7c1.9 0 3.5-.6 4.9-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
@@ -86,9 +90,9 @@ const IC = {
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
-const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact', speaker: 'speaker' };
-const devIcon = d => d.icon || TYPE_IC[d.type];
-const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt', speaker: 'Lautsprecher' };
+const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact', speaker: 'speaker', satellite: 'speaker', tv: 'tv', meter: 'gauge' };
+const devIcon = d => d.icon || (d.type === 'satellite' && d.role === 'sub' ? 'sub' : TYPE_IC[d.type]);
+const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt', speaker: 'Lautsprecher', satellite: 'Heimkino-Lautsprecher', tv: 'Fernseher (Fire TV)', meter: 'Messkreis (z. B. Shelly)' };
 
 /* ---------------- Einstellungen ---------------- */
 const LS = 'wohnwerk.settings.v1';
@@ -111,7 +115,11 @@ function loadSettings() {
     S.migr = 3;
   }
   S.power = Object.assign({ price: 35, base: 12, abschlag: 60, start: '01-01', changes: [] }, s.power || {});
-  S.migr = Math.max(S.migr || 0, 4);
+  if ((S.migr || 0) < 5) { // v0.10: Fire TV in Schnellaktionen
+    const add = { q_aus: { tv_wz: 'off', tv_sz: 'off' }, q_kino: { tv_wz: 'app:Netflix' } };
+    for (const q of S.quick) if (add[q.id]) q.acts = Object.assign({}, add[q.id], q.acts || {});
+  }
+  S.migr = Math.max(S.migr || 0, 5);
 }
 function saveSettings() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 loadSettings();
@@ -129,6 +137,9 @@ function buildDevices() {
       name: o.name ?? d.name, room: o.room ?? d.room, x: o.x ?? d.x, y: o.y ?? d.y, hidden: !!o.hidden,
       brand: o.brand ?? d.brand, window: o.window !== undefined ? o.window : d.window });
     if (dev.type === 'light' && o.color !== undefined) dev.color = o.color;
+    if (o.kwh != null) dev.kwh = o.kwh;
+    if (o.parent) dev.parent = o.parent;
+    if (o.role) dev.role = o.role;
     if (prev[d.id]) dev.st = prev[d.id].st;
     return dev;
   });
@@ -159,8 +170,14 @@ function isOn(d) {
     case 'solar': return s.pv > 0;
     case 'contact': return !!s.open;
     case 'speaker': return !!s.playing;
+    case 'satellite': return satOn(d);
+    case 'tv': return !!s.on;
+    case 'meter': return (s.w || 0) > 5;
   }
 }
+const satEnabled = d => { const p = BY[d.parent]; return !!p && (d.role === 'sub' ? p.st.sub !== false : p.st.surround !== false); };
+const satOn = d => satEnabled(d) && !!BY[d.parent].st.playing;
+const ROLE = { sub: 'Subwoofer', sl: 'Surround links', sr: 'Surround rechts' };
 function coverText(s) {
   if (s.pos !== s.target) return s.target > s.pos ? 'Fährt auf …' : 'Fährt zu …';
   return s.pos >= 100 ? 'Offen' : s.pos <= 0 ? 'Zu' : `${Math.round(s.pos)} % offen`;
@@ -178,6 +195,9 @@ function valText(d) {
     case 'camera': return s.online ? 'Online' + (s.last ? ' · ' + hhmm(s.last) : '') : 'Offline';
     case 'solar': return `${fmtW(s.pv)} · Akku ${Math.round(s.soc)} %`;
     case 'contact': return s.open ? 'Offen' : 'Geschlossen';
+    case 'satellite': { const p = BY[d.parent]; if (!p) return 'keine Soundbar'; return !satEnabled(d) ? 'ausgeschaltet' : p.st.playing ? 'spielt mit ' + p.name : 'bereit'; }
+    case 'tv': return s.on ? (s.app ? '▶ ' + s.app : 'An') : 'Aus';
+    case 'meter': return fmtW(s.w || 0) + ' · heute ' + fmt1(s.today || 0) + ' kWh';
     case 'speaker': { const t = trackOf(s); return (s.playing ? '▶ ' + t[0] : 'Pausiert') + ' · ' + (s.muted ? 'stumm' : s.vol + ' %') + (s.group ? ' · Gruppe' : ''); }
   }
 }
@@ -191,6 +211,9 @@ function badgeText(d) {
     case 'motion': return fmt1(s.temp) + '°';
     case 'solar': return fmtW(s.pv);
     case 'speaker': return s.playing ? (s.muted ? 'stumm' : s.vol + '%') : '';
+    case 'satellite': return d.role === 'sub' ? 'Sub' : d.role === 'sl' ? 'L' : 'R';
+    case 'tv': return s.on ? (s.app || 'an') : '';
+    case 'meter': return fmtW(s.w || 0);
     default: return '';
   }
 }
@@ -230,7 +253,8 @@ function updateScene() {
   const day = smooth(-7, 8, el);
   const night = S.themeMode === 'dark' || (S.themeMode === 'auto' && el < -3);
   const dark = S.style === 'cyber' ? true : night;
-  SCENE = { elev: el, day, amb: lerp(T.amb[0], T.amb[1], day), dark };
+  let cl0 = 0; try { cl0 = wxNow().cloud || 0; } catch (e) {}
+  SCENE = { elev: el, day, amb: lerp(T.amb[0], T.amb[1], day * (1 - 0.28 * cl0)), dark, cloud: cl0 };
   const cl = document.documentElement.classList;
   for (const k of Object.keys(THEMES)) cl.toggle('th-' + k, S.style === k);
   cl.toggle('dark', dark); cl.toggle('day', !night);
@@ -280,6 +304,7 @@ function simTick() {
     sol.st.today += sol.st.pv * dt / 3600 / 1000;
   }
   const sol = SOL();
+  for (const d of DEV.filter(x => x.type === 'meter')) { const avg = (d.kwh ?? 1) / 24 * 1000; d.st.w = Math.max(0, avg * (0.5 + Math.random())); d.st.today = (d.st.today || 0) + d.st.w * dt / 3600 / 1000; }
   // Steckdosen
   for (const d of DEV.filter(x => x.type === 'plug')) {
     if (!d.st.on) { d.st.w = 0; continue; }
@@ -322,6 +347,7 @@ function simTick() {
   sim.cons = consumption();
   sim.grid = sim.cons - (sol ? sol.st.out : 0);
   if (typeof checkEvents === 'function') { checkEvents(); runTick(); climateTick(dt); wasteTick(); }
+  if (S.wxShow !== false) try { weather(); } catch (e) {}
   updateScene();
   refresh();
 }
@@ -365,6 +391,7 @@ function startCover() {
 function applyAct(d, a) {
   if (!a) return;
   const [k, v] = a.split(':');
+  if (k === 'app') return setDev(d.id, { on: true, app: v }, true);
   if (k === 'play') return setDev(d.id, { playing: true }, true);
   if (k === 'pause') return setDev(d.id, { playing: false }, true);
   if (k === 'vol') return setDev(d.id, { vol: +v, muted: false }, true);
@@ -388,6 +415,7 @@ function warnings() {
     if (d.st.bat != null && d.st.bat < (S.batWarn || 20)) w.push({ d, text: `${d.name} ${roomName(d.room)}: Batterie ${d.st.bat} %` });
     if (d.type === 'camera' && !d.st.online) w.push({ d, text: `${d.name} offline` });
   }
+  for (const t of hostWarnings()) w.push({ d: null, host: true, text: t });
   return w;
 }
 
@@ -506,19 +534,151 @@ function flick(id, t) { // Leuchtreklame: ab und zu kurzes Flackern
   if (t < f.until) return Math.sin(t * 0.11 + id.length * 3) > -0.1 ? 1 : 0.12 + Math.random() * 0.2;
   return 1;
 }
-let RAIN = [], rainT = 0;
-function drawRain(tnow) {
-  const dt = Math.min(0.05, (tnow - (rainT || tnow)) / 1000); rainT = tnow;
-  const want = Math.round(W * H / 2600);
-  while (RAIN.length < want) RAIN.push({ x: Math.random() * W * 1.2, y: Math.random() * H, l: 8 + Math.random() * 14, v: 520 + Math.random() * 380 });
-  RAIN.length = want;
-  ctx.save(); ctx.strokeStyle = 'rgba(190,225,255,.22)'; ctx.lineWidth = 1; ctx.beginPath();
-  for (const d of RAIN) {
-    d.y += d.v * dt; d.x -= d.v * dt * 0.18;
-    if (d.y > H) { d.y = -20; d.x = Math.random() * W * 1.2; }
-    ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + d.l * 0.18, d.y - d.l);
+/* ---------- Wetter im Grundriss (nur Gesamtansicht) ---------- */
+const WX_KINDS = [['clear', 'Klar'], ['clouds', 'Bewölkt'], ['drizzle', 'Niesel'], ['rain', 'Regen'], ['freeze', 'Gefrierender Regen'], ['snow', 'Schnee'], ['graupel', 'Graupel'], ['hail', 'Hagel'], ['fog', 'Nebel'], ['storm', 'Gewitter']];
+const WX_CODE = { 51: ['drizzle', .25], 53: ['drizzle', .45], 55: ['drizzle', .65], 56: ['freeze', .3], 57: ['freeze', .6], 61: ['rain', .3], 63: ['rain', .55], 65: ['rain', .9],
+  66: ['freeze', .45], 67: ['freeze', .8], 71: ['snow', .25], 73: ['snow', .5], 75: ['snow', .85], 77: ['graupel', .45], 80: ['rain', .4], 81: ['rain', .65], 82: ['rain', .95],
+  85: ['snow', .45], 86: ['snow', .8], 95: ['storm', .75], 96: ['hail', .8], 99: ['hail', 1], 45: ['fog', .6], 48: ['fog', .75] };
+function wxNow() {
+  const T0 = S.wxTest;
+  if (T0 && T0.on) { const k = T0.kind || 'rain', i = +T0.int || 0.5; return { kind: k, int: i, wind: +T0.wind || 0, dir: 270, cloud: ['clear'].includes(k) ? 0.05 : k === 'clouds' ? i : Math.max(0.6, i), fogI: k === 'fog' ? i : 0, snowDepth: k === 'snow' ? i * 0.12 : 0, test: true }; }
+  const c = WX.data?.current; if (!c) return { kind: 'clear', int: 0, wind: 0, dir: 0, cloud: 0, fogI: 0, snowDepth: 0 };
+  let [kind, int] = WX_CODE[c.weather_code] || (c.weather_code >= 2 ? ['clouds', (c.cloud_cover ?? 60) / 100] : ['clear', 0]);
+  const mm = (c.rain || 0) + (c.showers || 0), cm = c.snowfall || 0;
+  if (['rain', 'drizzle', 'freeze', 'storm'].includes(kind)) int = Math.max(int, clamp(mm / 5, 0, 1));
+  if (kind === 'snow') int = Math.max(int, clamp(cm / 2, 0, 1));
+  let fogI = kind === 'fog' ? int : 0;
+  if (c.visibility != null && c.visibility < 4000) fogI = Math.max(fogI, clamp(1 - c.visibility / 4000, 0, 1) * 0.9);
+  return { kind, int, wind: c.wind_speed_10m || 0, gust: c.wind_gusts_10m || 0, dir: c.wind_direction_10m || 0, cloud: (c.cloud_cover ?? 0) / 100, fogI, snowDepth: c.snow_depth || 0 };
+}
+const WXP = { t: 0, p: [], splash: [], fog: [], clouds: [], bolt: null, flash: 0, next: 0, kind: '' };
+function windScreen(w) { // Windrichtung → Bildschirm-Schräge
+  const to = (w.dir + 180) * Math.PI / 180; let dx = Math.sin(to), dy = -Math.cos(to);
+  for (let i = 0; i < view.rot; i++) { const t = dx; dx = -dy; dy = t; }
+  const sx = (dx - dy) * COS, sy = (dx + dy) * SIN, n = Math.hypot(sx, sy) || 1;
+  const k = clamp(w.wind / 35, 0, 1.4); return { x: sx / n * k, y: sy / n * k * 0.4 };
+}
+function indoorClip() { // Niederschlag nur draußen und auf der Terrasse
+  ctx.beginPath(); ctx.rect(0, 0, W, H);
+  for (const rm of FLOOR.rooms) if (!rm.outdoor) for (const q of rm.rects) { const p = rectPath(q, 0); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); }
+  ctx.clip('evenodd');
+}
+const isTerrace = (x, y) => { const [wx, wy] = toWorld(x, y); return !!roomAt(wx, wy)?.outdoor; };
+function drawWeather(tn) {
+  const w = wxNow(), dt = Math.min(0.05, (tn - (WXP.t || tn)) / 1000); WXP.t = tn;
+  const wind = windScreen(w), cyber = S.style === 'cyber', night = 1 - SCENE.day;
+  let anim = false;
+  if (WXP.kind !== w.kind) { WXP.p = []; WXP.splash = []; WXP.kind = w.kind; }
+  // Wolkenschatten
+  const cl = w.cloud * (w.kind === 'clear' ? 0.4 : 1);
+  if (cl > 0.15) {
+    anim = true; const want = Math.round(2 + cl * 5);
+    while (WXP.clouds.length < want) WXP.clouds.push({ x: Math.random() * W * 1.4 - W * 0.2, y: Math.random() * H, r: (0.25 + Math.random() * 0.35) * Math.max(W, H), s: 0.4 + Math.random() * 0.6 });
+    WXP.clouds.length = want;
+    ctx.save();
+    for (const c of WXP.clouds) {
+      c.x += (6 + w.wind * 0.9) * c.s * dt * (wind.x >= 0 ? 1 : -1); if (c.x > W + c.r) c.x = -c.r; if (c.x < -c.r) c.x = W + c.r;
+      const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, c.r), a = (0.05 + 0.1 * cl) * (0.35 + 0.65 * SCENE.day);
+      g.addColorStop(0, `rgba(20,26,40,${a})`); g.addColorStop(1, 'rgba(20,26,40,0)');
+      ctx.fillStyle = g; ctx.fillRect(c.x - c.r, c.y - c.r, c.r * 2, c.r * 2);
+    }
+    ctx.restore();
   }
-  ctx.stroke(); ctx.restore();
+  // Niederschlag
+  const k = w.kind, I = w.int;
+  const rainy = ['rain', 'drizzle', 'freeze', 'storm'].includes(k), icy = ['graupel', 'hail'].includes(k), snow = k === 'snow';
+  if (rainy || icy || snow) {
+    anim = true;
+    const dens = rainy ? (k === 'drizzle' ? 1.4 : 0.35 + 1.4 * I) : snow ? 0.25 + 1.1 * I : 0.3 + 0.8 * I;
+    const want = Math.round(W * H / 2000 * dens);
+    while (WXP.p.length < want) WXP.p.push({ x: Math.random() * W * 1.3 - W * 0.15, y: Math.random() * H, gy: H * (0.25 + Math.random() * 0.8), r: Math.random(), ph: Math.random() * 6.28 });
+    WXP.p.length = want;
+    ctx.save(); indoorClip();
+    if (rainy) {
+      const v = k === 'drizzle' ? 340 : 620 + 520 * I, len = k === 'drizzle' ? 5 : 9 + 16 * I;
+      const col = cyber ? `rgba(150,230,255,${0.25 + 0.25 * I})` : night > 0.5 ? `rgba(190,210,240,${0.25 + 0.25 * I})` : `rgba(90,110,140,${0.28 + 0.3 * I})`;
+      ctx.strokeStyle = col; ctx.lineWidth = k === 'drizzle' ? 0.8 : 1 + 0.4 * I; ctx.beginPath();
+      for (const d of WXP.p) {
+        const vv = v * (0.8 + 0.4 * d.r); d.y += vv * dt; d.x += vv * dt * (wind.x + 0.08);
+        if (d.y > d.gy) { if (k !== 'drizzle' && I > 0.25 && Math.random() < 0.6 && isTerrace(d.x, d.y)) WXP.splash.push({ x: d.x, y: d.y, a: 0 }); d.y = -20 - Math.random() * 40; d.x = Math.random() * W * 1.3 - W * 0.15; d.gy = H * (0.25 + Math.random() * 0.8); }
+        ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - (wind.x + 0.08) * len, d.y - len);
+      }
+      ctx.stroke();
+    } else if (snow) {
+      ctx.fillStyle = cyber ? 'rgba(220,245,255,.85)' : 'rgba(255,255,255,.92)';
+      for (const d of WXP.p) {
+        const vv = 28 + 40 * d.r + 25 * I; d.y += vv * dt; d.ph += dt * (1 + d.r); d.x += (Math.sin(d.ph) * 14 + wind.x * 70) * dt;
+        if (d.y > d.gy + 20) { d.y = -10; d.x = Math.random() * W * 1.3 - W * 0.15; }
+        ctx.beginPath(); ctx.arc(d.x, d.y, 1.1 + 1.8 * d.r * (0.6 + I * 0.6), 0, Math.PI * 2); ctx.fill();
+      }
+    } else { // Graupel / Hagel
+      const big = k === 'hail';
+      ctx.fillStyle = 'rgba(240,248,255,.95)';
+      for (const d of WXP.p) {
+        const vv = (big ? 620 : 420) * (0.85 + 0.3 * d.r); d.y += vv * dt; d.x += vv * dt * wind.x * 0.5;
+        if (d.y > d.gy) { if (isTerrace(d.x, d.y)) WXP.splash.push({ x: d.x, y: d.y, a: 0, bounce: true, r: big ? 2.4 : 1.5 }); d.y = -10; d.x = Math.random() * W * 1.3 - W * 0.15; d.gy = H * (0.25 + Math.random() * 0.8); }
+        ctx.beginPath(); ctx.arc(d.x, d.y, big ? 1.8 + d.r * 1.6 : 1.1 + d.r, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Spritzer / aufspringende Körner
+    if (WXP.splash.length > 160) WXP.splash.splice(0, WXP.splash.length - 160);
+    for (let i = WXP.splash.length - 1; i >= 0; i--) {
+      const s = WXP.splash[i]; s.a += dt * (s.bounce ? 2.2 : 3.2); if (s.a >= 1) { WXP.splash.splice(i, 1); continue; }
+      if (s.bounce) { ctx.fillStyle = `rgba(240,248,255,${1 - s.a})`; ctx.beginPath(); ctx.arc(s.x + s.a * 6, s.y - Math.sin(s.a * Math.PI) * 9, s.r, 0, Math.PI * 2); ctx.fill(); }
+      else { ctx.strokeStyle = cyber ? `rgba(150,230,255,${0.6 * (1 - s.a)})` : `rgba(160,185,215,${0.7 * (1 - s.a)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(s.x, s.y, 2 + s.a * 7, 1 + s.a * 2.5, 0, 0, Math.PI * 2); ctx.stroke(); }
+    }
+    ctx.restore();
+  }
+  // Nebel
+  if (w.fogI > 0.05) {
+    anim = true; const F = w.fogI, fc = cyber ? [60, 70, 95] : night > 0.5 ? [70, 80, 100] : [225, 230, 236];
+    ctx.save(); ctx.fillStyle = rgb(fc, 0.12 + 0.35 * F); ctx.fillRect(0, 0, W, H);
+    while (WXP.fog.length < 7) WXP.fog.push({ x: Math.random() * W, y: Math.random() * H, r: (0.3 + Math.random() * 0.4) * W, s: 6 + Math.random() * 10 });
+    for (const f of WXP.fog) {
+      f.x += f.s * dt * (1 + w.wind / 20); if (f.x - f.r > W) f.x = -f.r;
+      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r); g.addColorStop(0, rgb(fc, 0.25 * F)); g.addColorStop(1, rgb(fc, 0));
+      ctx.fillStyle = g; ctx.fillRect(f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
+    }
+    ctx.restore();
+  }
+  // Gewitter: Blitze
+  if (k === 'storm' || k === 'hail') {
+    anim = true;
+    if (!WXP.next) WXP.next = tn + 2500 + Math.random() * 6000;
+    if (tn > WXP.next) {
+      WXP.next = tn + (3500 + Math.random() * 9000) * (1.4 - I * 0.6); WXP.flash = tn;
+      const x0 = W * (0.15 + Math.random() * 0.7), pts = [[x0, -10]]; let x = x0, y = -10;
+      while (y < H * (0.25 + Math.random() * 0.25)) { y += 14 + Math.random() * 22; x += (Math.random() - 0.5) * 34; pts.push([x, y]); }
+      WXP.bolt = pts;
+    }
+    const age = (tn - WXP.flash) / 1000;
+    if (age < 0.45) {
+      const a = (age < 0.08 ? 1 : age < 0.16 ? 0.3 : age < 0.24 ? 0.85 : Math.max(0, 1 - (age - 0.24) / 0.21)) * (0.35 + 0.3 * I);
+      ctx.save(); ctx.fillStyle = `rgba(235,240,255,${a * 0.55})`; ctx.fillRect(0, 0, W, H);
+      if (WXP.bolt && age < 0.3) { ctx.beginPath(); ctx.moveTo(...WXP.bolt[0]); for (const q of WXP.bolt) ctx.lineTo(...q); ctx.strokeStyle = `rgba(255,255,255,${Math.min(1, a * 2)})`; ctx.lineWidth = 2.2; ctx.shadowColor = 'rgba(170,190,255,.9)'; ctx.shadowBlur = 14; ctx.stroke(); }
+      ctx.restore();
+    }
+  }
+  if (w.test) { ctx.save(); ctx.font = '700 11px ' + getComputedStyle(document.body).fontFamily; ctx.fillStyle = 'rgba(255,140,30,.95)'; ctx.textAlign = 'left'; ctx.fillText('WETTER-TEST: ' + (WX_KINDS.find(x => x[0] === w.kind) || [, w.kind])[1] + ' ' + Math.round(w.int * 100) + ' %', 14, 62); ctx.restore(); }
+  return anim;
+}
+// Boden: Schneedecke / Eisglanz / Nässe auf der Terrasse
+function drawGroundWx(tn) {
+  const w = wxNow(), snowCov = clamp(w.snowDepth * 12 + (w.kind === 'snow' ? 0.25 * w.int : 0), 0, 0.85), ice = w.kind === 'freeze' ? 0.3 + 0.4 * w.int : 0, wet = ['rain', 'storm', 'drizzle'].includes(w.kind) ? 0.12 + 0.18 * w.int : 0;
+  if (!snowCov && !ice && !wet) return false;
+  for (const rm of FLOOR.rooms) if (rm.outdoor) {
+    ctx.save(); roomClip(rm);
+    if (snowCov) { ctx.fillStyle = `rgba(250,252,255,${snowCov})`; ctx.fillRect(0, 0, W, H); }
+    if (wet) { ctx.fillStyle = `rgba(40,60,90,${wet})`; ctx.fillRect(0, 0, W, H); }
+    if (ice) {
+      ctx.fillStyle = `rgba(200,230,255,${ice * 0.45})`; ctx.fillRect(0, 0, W, H);
+      const x = (tn / 18) % (W * 1.6) - W * 0.3, g = ctx.createLinearGradient(x - 60, 0, x + 60, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, `rgba(255,255,255,${ice * 0.6})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+    ctx.restore();
+  }
+  return !!ice;
 }
 function tube(pts, col, a) {
   ctx.save(); ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
@@ -532,12 +692,13 @@ function tube(pts, col, a) {
 
 /* Licht */
 function lightsOn() {
-  return DEV.filter(d => (d.type === 'light' || d.type === 'switch') && d.st.on && !d.hidden).map(d => ({
+  return DEV.filter(d => (d.type === 'light' || d.type === 'switch' || d.type === 'tv') && d.st.on && !d.hidden).map(d => ({
     x: d.x, y: d.y, zone: zoneAt(d.x, d.y) || ROOMS[d.room]?.zone, r: d.radius || 2.5,
     ...fxLight(d) }));
 }
 const fxNoise = (t, ph) => (Math.sin(t * 2.1 + ph) + Math.sin(t * 5.3 + ph * 1.7) * 0.6 + Math.sin(t * 11.7 + ph * 2.3) * 0.35) / 1.95;
 function fxLight(d) {
+  if (d.type === 'tv') { const t = performance.now() / 1000, n = fxNoise(t * 2.6, d.x); return { bri: 0.32 + 0.12 * n, c: T.lamp(mixC([110, 150, 255], [235, 240, 255], 0.5 + 0.5 * fxNoise(t * 1.3, d.y))), r: 1.7 }; }
   if (d.type !== 'light') return { bri: 0.9, c: T.lamp(hex('#fff0d8')) };
   let bri = d.st.bri / 100, c = hex(d.st.color || '#ffe0b5');
   const fx = d.st.fx; if (!fx) return { bri, c: T.lamp(c) };
@@ -701,7 +862,7 @@ function render() {
       const shift = 0.35 * depth;
       const pts = [proj(a, y), proj(b, y), proj(b - shift, y - depth * open), proj(a - shift, y - depth * open)];
       ctx.save(); zonePath(zoneAt((a + b) / 2, y - 0.3)); ctx.clip();
-      ctx.globalAlpha = 0.28 * open * smooth(1, 10, SCENE.elev) * (S.style === 'cyber' ? 0.5 : 1);
+      ctx.globalAlpha = 0.28 * open * smooth(1, 10, SCENE.elev) * (S.style === 'cyber' ? 0.5 : 1) * (1 - 0.85 * (SCENE.cloud || 0));
       poly(pts, rgb(T.sun)); ctx.restore();
     }
   }
@@ -776,7 +937,7 @@ function render() {
     ctx.fillStyle = SCENE.day > 0.5 && S.style === 'modern' ? 'rgba(235,240,246,.58)' : 'rgba(6,8,14,.42)'; ctx.fill('evenodd'); ctx.restore();
   }
   if (drawTopFx(tnow, L)) anim = true;
-  if (S.style === 'cyber' && S.rain !== false) drawRain(tnow); else rainT = 0;
+  if (!PV.room && S.wxShow !== false && drawWeather(tnow)) anim = true; else if (PV.room || S.wxShow === false) WXP.t = 0;
   placeOverlay();
   ANIM = anim;
 }
@@ -1160,6 +1321,7 @@ function floorEllipse(x, y, z, r) {
 // Effekte am Boden (unter Wänden und Möbeln)
 function drawFloorFx(tn) {
   let anim = false;
+  if (!PV.room && S.wxShow !== false && drawGroundWx(tn)) anim = true;
   // Präsenz: Erfassungsbereich pulsiert, solange jemand da ist
   for (const d of DEV) if (d.type === 'presence' && d.st.occ && !d.hidden) {
     anim = true; const rm = roomAt(d.x, d.y) || ROOMS[d.room]; if (!rm) continue;
@@ -1225,6 +1387,23 @@ function drawTopFx(tn, L) {
       }
       const k = ((t + ph) / 2.4) % 1, p = proj(d.x + Math.sin(k * 6.28) * 0.15, d.y, 0.7 + k * 1.1);
       ctx.save(); ctx.globalAlpha = Math.sin(k * Math.PI); ctx.fillStyle = rgb(col); ctx.font = `700 ${clamp(sc * 0.55, 12, 22)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('♪', p[0] + (vis ? sc * 0.6 : 0), p[1]); ctx.restore();
+    }
+    if (d.type === 'satellite' && satOn(d)) {
+      anim = true; const par = BY[d.parent], lead = par.st.group && BY[par.st.group] ? 1 : DEV.some(m => m.st && m.st.group === par.id) ? 1 : 0;
+      const ph = lead ? 0 : (par.x * 1.7 + par.y) % 1.8, col = hex(T.flash);
+      if (d.role === 'sub') { // Bass: langsamer, tiefer, kräftiger
+        const deep = mixC(col, [110, 40, 200], 0.55);
+        for (let i = 0; i < 2; i++) { const k = ((t + ph) / 2.7 + i / 2) % 1; floorEllipse(d.x, d.y, 0.25, 0.3 + k * 1.6); ctx.strokeStyle = rgb(deep, 0.75 * (1 - k)); ctx.lineWidth = 4.5 * (1 - k * 0.5); ctx.stroke(); }
+        const th = 0.5 + 0.5 * Math.sin((t + ph) / 2.7 * Math.PI * 4); floorEllipse(d.x, d.y, 0.25, 0.32 + 0.08 * th); ctx.fillStyle = rgb(deep, 0.18 + 0.2 * th); ctx.fill();
+      } else {
+        for (let i = 0; i < 3; i++) { const k = ((t + ph) / 1.8 + i / 3) % 1; floorEllipse(d.x, d.y, 0.45, 0.2 + k * 0.9); ctx.strokeStyle = rgb(col, 0.6 * (1 - k)); ctx.lineWidth = 1.6; ctx.stroke(); }
+      }
+      continue;
+    }
+    if (d.type === 'tv' && d.st.on) {
+      anim = true;
+      if (!vis) { const p = proj(d.x, d.y, 0.75); pill(p[0], p[1], '▶ ' + (d.st.app || 'TV'), 'rgba(80,120,255,.9)', '#fff'); }
+      continue;
     }
     if (d.type === 'plug' && (d.run || RUN[d.id])) {
       const st = runState(d); if (st === 'idle') continue;
@@ -1420,6 +1599,7 @@ function setSliderVal(el, v) { if (!el || el.isBusy?.()) return; el.value = v; e
 
 function openDevice(d) {
   if (!d) return;
+  if (d.type === 'satellite') { if (BY[d.parent]) return openDevice(BY[d.parent]); }
   if (RUN[d.id]?.state === 'done') { RUN[d.id].state = 'idle'; dirty = true; }
   const sub = `${roomName(d.room)} · ${d.brand}${d.model ? ' ' + d.model : ''}`;
   let h = shead(devIcon(d), d.name, sub), mount, upd;
@@ -1539,7 +1719,15 @@ function openDevice(d) {
       <div class="ctl"><div class="prog"><i id="spP"></i></div><div class="lbl" style="margin:6px 0 2px"><span id="spPos"></span><span id="spDur"></span></div>
         <div class="transport"><button data-sp="prev">${ic('prev')}</button><button data-sp="play" class="big" id="spPlay"></button><button data-sp="next">${ic('next')}</button></div></div>
       <div class="ctl"><div class="lbl">Lautstärke <b id="spVL"></b></div><div class="volrow"><button id="spMute" class="mutebtn"></button>${slider('spV', d.st.vol)}</div></div>`;
-    if (d.home) h += `<div class="ctl">${[['sub', 'Subwoofer'], ['surround', 'Surround (2× Play:1)'], ['night', 'Nachtmodus'], ['speech', 'Sprachverbesserung']].map(([k, n]) => `<div class="ctlrow tline"><b>${n}</b><label class="tog"><input type="checkbox" data-ht="${k}"><span></span></label></div>`).join('')}</div>`;
+    if (d.home) {
+      const sats = DEV.filter(x => x.type === 'satellite' && x.parent === d.id);
+      h += `<div class="sectiontitle">Heimkino</div><div class="ctl">${[['sub', 'Subwoofer'], ['surround', 'Surround-Lautsprecher'], ['night', 'Nachtmodus'], ['speech', 'Sprachverbesserung']].map(([k, n]) => `<div class="ctlrow tline"><b>${n}</b><label class="tog"><input type="checkbox" data-ht="${k}"><span></span></label></div>`).join('')}</div>
+        <div class="ctl"><div class="lbl">Sub-Pegel <b id="slL"></b></div>${slider('spSub', d.st.subLvl || 0, -15, 15)}
+          <div class="lbl" style="margin-top:10px">Surround-Pegel <b id="srL"></b></div>${slider('spSur', d.st.surLvl || 0, -15, 15)}
+          <div class="ctlrow tline" style="margin-top:8px"><b>Surround-Wiedergabe</b><select id="spMode">${opt([['ambient', 'Ambient'], ['full', 'Volle Wiedergabe']], d.st.surMode || 'ambient')}</select></div></div>
+        ${sats.length ? `<div class="card">${sats.map(x => `<div class="row"><div class="ricon ${satOn(x) ? 'on' : ''}">${ic(devIcon(x))}</div><div class="rtxt"><b>${esc(x.name)}</b><span>${esc(x.model || '')} · ${esc(valText(x))}</span></div></div>`).join('')}</div>` : ''}
+        <div class="sub" style="margin:-2px 2px 8px">Sub und Surrounds spielen immer mit der Soundbar – eigene Lautstärke gibt es bei Sonos nicht, nur den Pegel.</div>`;
+    }
     h += `<div class="sectiontitle">Gruppe</div><div class="card" id="spGrp"></div>`;
     if (d.s1) h += `<div class="sub" style="margin:-4px 2px 6px">Diese Play:5 (1. Generation) läuft nach aktuellem Stand nur mit Sonos S1 und lässt sich daher nicht mit S2-Lautsprechern gruppieren.</div>`;
     const grp = r => {
@@ -1574,6 +1762,11 @@ function openDevice(d) {
       bindSlider($('#spV', r), (v, fin) => { $('#spVL', r).textContent = v + ' %'; setDev(d.id, { vol: v, muted: false }, !fin); });
       $('#spMute', r).onclick = () => setDev(d.id, { muted: !d.st.muted });
       r.querySelectorAll('[data-ht]').forEach(i => i.onchange = () => setDev(d.id, { [i.dataset.ht]: i.checked }));
+      if (d.home) {
+        bindSlider($('#spSub', r), (v, fin) => { $('#slL', r).textContent = (v > 0 ? '+' : '') + v; if (fin) setDev(d.id, { subLvl: v }, true); });
+        bindSlider($('#spSur', r), (v, fin) => { $('#srL', r).textContent = (v > 0 ? '+' : '') + v; if (fin) setDev(d.id, { surLvl: v }, true); });
+        $('#spMode', r).onchange = e => setDev(d.id, { surMode: e.target.value }, true);
+      }
       grp(r);
     };
     upd = () => {
@@ -1585,7 +1778,29 @@ function openDevice(d) {
       $('#spVL').textContent = s.muted ? 'stumm' : s.vol + ' %'; setSliderVal($('#spV'), s.vol);
       $('#spMute').innerHTML = ic(s.muted ? 'mute' : 'vol'); $('#spMute').classList.toggle('on', !!s.muted);
       $$('[data-ht]').forEach(i => i.checked = !!s[i.dataset.ht]);
+      if (d.home && $('#slL')) { const f = v => (v > 0 ? '+' : '') + (v || 0); if (!$('#spSub').isBusy?.()) { $('#slL').textContent = f(s.subLvl); setSliderVal($('#spSub'), s.subLvl || 0); } if (!$('#spSur').isBusy?.()) { $('#srL').textContent = f(s.surLvl); setSliderVal($('#spSur'), s.surLvl || 0); } }
     };
+  }
+  if (d.type === 'tv') {
+    const key = (k, label, cls = '') => `<button class="rk ${cls}" data-rk="${k}">${label}</button>`;
+    h += `<div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><label class="tog"><input type="checkbox" id="tvOn"><span></span></label></div></div>
+      <div class="remote">
+        <div class="rpad">${key('up', '▲', 'u')}${key('left', '◀', 'l')}${key('ok', 'OK', 'ok')}${key('right', '▶', 'r')}${key('down', '▼', 'd')}</div>
+        <div class="rrow">${key('back', ic('chevL') + 'Zurück')}${key('home', ic('home') + 'Start')}${key('play', ic('play') + ic('pause'))}</div>
+        <div class="rrow">${key('vdown', ic('vol') + '−')}${key('mute', ic('mute'))}${key('vup', ic('vol') + '+')}</div>
+      </div>
+      <div class="sectiontitle">Apps</div><div class="apps">${(S.tvApps || []).map(a => `<button class="app" data-app="${esc(a[0])}">${esc(a[0])}</button>`).join('')}</div>
+      <div class="sub" style="margin-top:8px">Demo – mit Home Assistant werden die Tasten an den Fire TV Stick gesendet.</div>`;
+    mount = r => {
+      $('#tvOn', r).onchange = e => setDev(d.id, e.target.checked ? { on: true } : { on: false, app: '' });
+      r.querySelectorAll('[data-app]').forEach(b => b.onclick = () => setDev(d.id, { on: true, app: b.dataset.app }));
+      r.querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { if (!d.st.on) setDev(d.id, { on: true }); if (b.dataset.rk === 'home') setDev(d.id, { app: '' }); b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 160); });
+    };
+    upd = () => { $('#tvOn').checked = !!d.st.on; $$('[data-app]').forEach(b => b.classList.toggle('on', d.st.app === b.dataset.app)); };
+  }
+  if (d.type === 'meter') {
+    h += `<div class="stats"><div class="stat"><span>Leistung jetzt</span><b id="mw"></b></div><div class="stat"><span>Heute</span><b id="mtd"></b></div></div><div class="sub">Demo – echte Werte kommen über Home Assistant.</div>`;
+    upd = () => { $('#mw').textContent = fmtW(d.st.w || 0); $('#mtd').textContent = fmt1(d.st.today || 0) + ' kWh'; };
   }
   if (d.type === 'contact') {
     h += `<div class="stats"><div class="stat"><span>Status</span><b data-val="${d.id}"></b></div><div class="stat"><span>Batterie</span><b id="cb"></b></div></div>
@@ -1606,7 +1821,7 @@ function openRoom(rid) {
 }
 function openWarnings() {
   const w = warnings();
-  openSheet(shead('warn', 'Hinweise', w.length + ' offen') + `<div class="card">${w.map(x => `<div class="row" data-dev="${x.d.id}"><div class="ricon">${ic(devIcon(x.d))}</div><div class="rtxt"><b>${esc(x.text)}</b><span>Demo-Hinweis</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}</div>`);
+  openSheet(shead('warn', 'Hinweise', w.length + ' offen') + `<div class="card">${w.map(x => `<div class="row" ${x.d ? `data-dev="${x.d.id}"` : 'data-host="1"'}><div class="ricon">${ic(x.d ? devIcon(x.d) : 'server')}</div><div class="rtxt"><b>${esc(x.text)}</b><span>Demo-Hinweis</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}</div>`, r => r.querySelectorAll('[data-host]').forEach(x => x.onclick = () => { closeSheet(); openHost(); }));
 }
 
 /* =====================================================================
@@ -1707,6 +1922,7 @@ $('#logFilter').addEventListener('click', e => { const b = e.target.closest('but
 /* ---------------- Verwaltung ---------------- */
 const QA_ICONS = [['sunrise', 'Sonnenaufgang'], ['moon', 'Mond'], ['power', 'Aus'], ['film', 'Kino'], ['home', 'Haus'], ['star', 'Stern'], ['bulb', 'Licht'], ['blinds', 'Rollo']];
 const ACT_OPTS = {
+  get tv() { return [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus'], ...(S.tvApps || []).map(a => ['app:' + a[0], a[0] + ' starten'])]; },
   speaker: [['', '— nicht ändern'], ['play', 'Abspielen'], ['pause', 'Pausieren'], ['vol:15', 'Lautstärke 15 %'], ['vol:30', 'Lautstärke 30 %'], ['vol:50', 'Lautstärke 50 %']],
   light: [['', '— nicht ändern'], ['off', 'Aus'], ['on:100', 'An 100 %'], ['on:60', 'An 60 %'], ['on:30', 'An 30 %'], ['on:10', 'An 10 %']],
   switch: [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus']],
@@ -1723,7 +1939,6 @@ function renderAdmin() {
     <div class="field"><label>App-Name</label><input type="text" id="aName" value="${esc(S.appName)}"></div>
     <div class="field"><label>Darstellung</label><select id="aTheme">${opt([['auto', 'Nach Sonnenstand'], ['light', 'Immer hell'], ['dark', 'Immer dunkel']], S.themeMode)}</select></div>
     <div class="field"><label>Design</label><select id="aStyle">${opt(THEME_OPTS.map(t => [t[0], t[1]]), S.style)}</select></div>
-    <div class="field"><label>Regen (nur Cyberpunk)</label><label class="tog"><input type="checkbox" id="aRain" ${S.rain !== false ? 'checked' : ''}><span></span></label></div>
     <div class="field"><label>Uhrzeit testen</label><label class="tog"><input type="checkbox" id="aTT" ${S.testTime.on ? 'checked' : ''}><span></span></label></div>
   </div>
   <div class="sectiontitle">Standort (für den Sonnenstand)</div>
@@ -1771,7 +1986,6 @@ function renderAdmin() {
   $('#aName').onchange = e => { S.appName = e.target.value.trim() || 'SmartHome'; save(); };
   $('#aTheme').onchange = e => { S.themeMode = e.target.value; save(); applyTheme(); };
   $('#aStyle').onchange = e => { S.style = e.target.value; save(); applyTheme(true); };
-  $('#aRain').onchange = e => { S.rain = e.target.checked; save(); dirty = true; };
   $('#aTT').onchange = e => { S.testTime.on = e.target.checked; save(); updateScene(); refresh(); };
   $('#aOrt').onchange = e => { S.ortName = e.target.value; save(); };
   $('#aLat').onchange = e => { S.lat = +e.target.value || 0; save(); updateScene(); refresh(); };
@@ -1806,7 +2020,7 @@ function renderAdmin() {
 }
 function editQuick(i) {
   const q = S.quick[i];
-  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker'];
+  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv'];
   let h = shead(q.icon, 'Schnellaktion', 'Was soll geschaltet werden?');
   h += `<div class="card"><div class="field"><label>Name</label><input type="text" id="qName" value="${esc(q.name)}"></div>
     <div class="field"><label>Symbol</label><select id="qIcon">${opt(QA_ICONS, q.icon)}</select></div></div>`;
@@ -1825,8 +2039,8 @@ function editQuick(i) {
   });
   $('#sheet').addEventListener('transitionend', () => { if (!$('#sheet').classList.contains('on') && curTab === 'v-admin') renderAdmin(); }, { once: true });
 }
-const BRANDS = ['Philips Hue', 'Bseed', 'Refoss', 'Eightree', 'Sonoff', 'Eufy', 'Anker', 'Sonos', 'Sonstige'];
-const NEW_TYPES = ['light', 'switch', 'cover', 'thermostat', 'plug', 'motion', 'presence', 'contact', 'camera', 'solar', 'speaker'];
+const BRANDS = ['Philips Hue', 'Bseed', 'Refoss', 'Eightree', 'Shelly', 'Sonoff', 'Eufy', 'Anker', 'Sonos', 'Amazon', 'Sonstige'];
+const NEW_TYPES = ['light', 'switch', 'cover', 'thermostat', 'plug', 'motion', 'presence', 'contact', 'camera', 'solar', 'speaker', 'satellite', 'tv', 'meter'];
 const TYPE_DEF = {
   light: { brand: 'Philips Hue', model: 'Lampe', radius: 3, st: { on: false, bri: 80, color: '#ffe0b5' } },
   switch: { brand: 'Bseed', model: 'Lichtschalter', radius: 2.6, watt: 20, st: { on: false } },
@@ -1839,6 +2053,9 @@ const TYPE_DEF = {
   camera: { brand: 'Eufy', model: 'Kamera', st: { online: true, last: null } },
   solar: { brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 50, out: 200, today: 0 } },
   speaker: { brand: 'Sonos', model: 'Lautsprecher', st: { playing: false, vol: 25, muted: false, idx: 0, pos: 0, group: null } },
+  satellite: { brand: 'Sonos', model: 'Surround', role: 'sl', st: {} },
+  tv: { brand: 'Amazon', model: 'Fire TV Stick', st: { on: false, app: '' } },
+  meter: { brand: 'Shelly', model: 'PM Mini Gen4', kwh: 1, st: { w: 0, today: 0 } },
 };
 const WINDOWS = () => FLOOR.walls.filter(w => w.id).map(w => [w.id, (roomAt((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2 + (w.face === 'S' ? -0.4 : 0.4))?.name || '') + (w.kind === 'glassdoor' ? ' · Terrassentür' : ' · Fenster')]);
 function roomCenter(rid) {
@@ -1857,6 +2074,8 @@ function editDevice(id) {
       ${posRoom(d) && posRoom(d).id !== d.room ? `<div class="field roomhint"><label>Liegt im Grundriss in <b>${esc(posRoom(d).name)}</b></label><button class="btn primary" id="dHintYes" data-r="${posRoom(d).id}" style="flex:none;padding:8px 12px">Übernehmen</button></div>` : ''}
       <div class="field"><label>Marke</label><select id="dBrand">${opt(BRANDS.map(b => [b, b]), BRANDS.includes(d.brand) ? d.brand : 'Sonstige')}</select></div>
       ${isLight ? `<div class="field"><label>Farbig (sonst nur Weißtöne)</label><label class="tog"><input type="checkbox" id="dColor" ${d.color ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${d.type === 'meter' ? `<div class="field"><label>Demo: Ø kWh pro Tag</label><input type="number" step="0.1" id="dKwh" value="${d.kwh ?? 1}" style="max-width:70px"></div>` : ''}
+      ${d.type === 'satellite' ? `<div class="field"><label>Rolle</label><select id="dRole">${opt(Object.entries(ROLE), d.role)}</select></div><div class="field"><label>Gehört zu</label><select id="dPar">${opt(DEV.filter(x => x.home).map(x => [x.id, x.name + ' · ' + roomName(x.room)]), d.parent)}</select></div>` : ''}
       ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
       <div class="field"><label>Im Grundriss anzeigen</label><label class="tog"><input type="checkbox" id="dShow" ${d.hidden ? '' : 'checked'}><span></span></label></div>
     </div>
@@ -1868,6 +2087,9 @@ function editDevice(id) {
     const hr = $('#dHintYes', r); if (hr) hr.onclick = () => { assignRoom(BY[id], hr.dataset.r); editDevice(id); };
     $('#dBrand', r).onchange = e => { o().brand = e.target.value; saveSettings(); rebuild(); };
     const c = $('#dColor', r); if (c) c.onchange = e => { o().color = e.target.checked; saveSettings(); rebuild(); };
+    const kw = $('#dKwh', r); if (kw) kw.onchange = e => { o().kwh = Math.max(0, +e.target.value || 0); saveSettings(); rebuild(); };
+    const dr = $('#dRole', r); if (dr) dr.onchange = e => { o().role = e.target.value; saveSettings(); rebuild(); };
+    const dp = $('#dPar', r); if (dp) dp.onchange = e => { o().parent = e.target.value; saveSettings(); rebuild(); };
     const w = $('#dWin', r); if (w) w.onchange = e => { o().window = e.target.value || null; saveSettings(); rebuild(); };
     $('#dShow', r).onchange = e => { o().hidden = !e.target.checked; saveSettings(); rebuild(); };
     $('#dPlace', r).onclick = () => startEdit(id);
@@ -1894,6 +2116,7 @@ function addDevice() {
       <div class="field"><label>Name</label><input type="text" id="nName" value="Licht"></div>
       <div class="field"><label>Raum</label><select id="nRoom">${opt(FLOOR.rooms.map(r => [r.id, r.name]), 'wohnen')}</select></div>
       <div class="field" id="nWinRow" style="display:none"><label>Fenster</label><select id="nWin">${opt([['', '— keins'], ...WINDOWS()], '')}</select></div>
+      <div class="field" id="nSatRow" style="display:none"><label>Rolle</label><select id="nRole">${opt(Object.entries(ROLE), 'sl')}</select><select id="nPar">${opt(DEV.filter(x => x.home).map(x => [x.id, x.name + ' · ' + roomName(x.room)]), (DEV.find(x => x.home) || {}).id)}</select></div>
     </div>
     <button class="btn primary" id="nGo" style="width:100%">Hinzufügen &amp; im Grundriss platzieren</button>`;
   openSheet(h, r => {
@@ -1904,6 +2127,7 @@ function addDevice() {
       $('#nBrand', r).value = TYPE_DEF[t].brand;
       if (!nameTouched) $('#nName', r).value = TYPE_NAME[t];
       $('#nWinRow', r).style.display = t === 'cover' ? '' : 'none';
+      $('#nSatRow', r).style.display = t === 'satellite' ? '' : 'none';
     };
     $('#nGo', r).onclick = () => {
       const t = $('#nType', r).value, room = $('#nRoom', r).value, def = deep(TYPE_DEF[t]);
@@ -1913,6 +2137,7 @@ function addDevice() {
         room, x: +x.toFixed(2), y: +y.toFixed(2), brand: $('#nBrand', r).value });
       if (t === 'light') dev.color = dev.brand === 'Philips Hue';
       if (t === 'cover') dev.window = $('#nWin', r).value || null;
+      if (t === 'satellite') { dev.role = $('#nRole', r).value; dev.parent = $('#nPar', r).value; if (!dev.parent) return toast('Erst eine Soundbar mit Heimkino anlegen'); }
       S.customDevices.push(dev); saveSettings(); rebuild();
       startEdit(dev.id); toast(`${dev.name} hinzugefügt`);
     };
@@ -2181,8 +2406,8 @@ const CAT = {
 const TILE_TYPES = [
   ['light', 'Licht'], ['speaker', 'Lautsprecher'], ['plug', 'Steckdosen'], ['cover', 'Rollos'], ['heat', 'Heizung'], ['sensor', 'Sensoren'],
   ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum'], ['calendar', 'Kalender'],
-  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['power', 'Stromkosten'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause']];
-const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', power: 'euro', cam: 'camera', people: 'users' };
+  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['power', 'Stromkosten'], ['host', 'HA-Rechner'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause']];
+const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', power: 'euro', host: 'server', cam: 'camera', people: 'users' };
 const short = n => String(n || '').replace(/^(S\+U|S|U)\s+/, '').replace(/\s*\(Berlin\)$/, '');
 const tileName = t => t.title || (CAT[t.type] ? CAT[t.type].name + (t.room ? ' · ' + roomName(t.room) : '') : (TILE_TYPES.find(x => x[0] === t.type) || [, ''])[1]);
 const catDevs = (cat, room) => DEV.filter(d => CAT[cat].types.includes(d.type) && !d.hidden && (!room || d.room === room));
@@ -2214,7 +2439,7 @@ function weather() {
   const key = S.lat + ',' + S.lon;
   if (!WX.busy && (key !== WX.key || Date.now() - WX.t > 10 * 60000)) {
     WX.busy = true; WX.key = key;
-    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${S.lat}&longitude=${S.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=6`)
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${S.lat}&longitude=${S.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,rain,showers,snowfall,cloud_cover,visibility,snow_depth,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=6`)
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(j => { WX.data = j; WX.err = null; WX.t = Date.now(); })
       .catch(e => { WX.err = 'Wetter nicht erreichbar'; WX.t = Date.now() - 9 * 60000; })
@@ -2430,6 +2655,7 @@ function tileTap(t) {
   if (t.type === 'sun') return openSun();
   if (t.type === 'waste') return openWaste();
   if (t.type === 'power') return openPower();
+  if (t.type === 'host') return openHost();
   if (t.type === 'cam') { const d = BY[t.dev] || DEV.find(x => x.type === 'camera'); return d ? openDevice(d) : openTileConfig(t); }
   if (t.type === 'people') return openPeople();
   if (t.type === 'quick') { const q = S.quick.find(x => x.id === t.q); if (q) runQuick(q); else openTileConfig(t); }
@@ -2780,7 +3006,7 @@ function openCalendar(keep) {
 }
 function trigEditor(id, tr) {
   tr = tr || {};
-  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker'];
+  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv'];
   return `<div class="field"><label>Schnellaktion</label><select data-tq="${id}">${opt([['', '— keine'], ...S.quick.map(q => [q.id, q.name])], tr.q || '')}</select></div>
     <details class="trdev"><summary>Einzelne Geräte (${Object.keys(tr.acts || {}).length})</summary>
     ${groups.map(g => { const ds = DEV.filter(d => d.type === g); return ds.length ? `<div class="sectiontitle">${TYPE_NAME[g]}</div>` + ds.map(d => `<div class="field"><label>${esc(d.name)} <span class="sub">· ${roomName(d.room)}</span></label><select data-ta="${id}" data-dev="${d.id}">${opt(ACT_OPTS[g], tr.acts?.[d.id] || '')}</select></div>`).join('') : ''; }).join('')}</details>`;
@@ -3007,6 +3233,10 @@ function binSvg(k, open) {
 const listRows = rows => `<div class="tl">${rows.map(([a, b, c]) => `<div class="tlr${c ? ' ' + c : ''}"><b>${a}</b><span>${b}</span></div>`).join('')}</div>`;
 function tileTall(t) {
   const head = (icn, name) => `<div class="kt-h">${ic(icn)}<span>${esc(name)}</span></div>`;
+  if (t.type === 'host') {
+    const w = hostWarnings();
+    return { warn: w.length > 0, html: head('server', tileName(t)) + `<div class="kt-v">${w.length ? w.length : '✓'}<small>${w.length ? 'Hinweise' : 'Alles in Ordnung'}</small></div>` + listRows(hostRows().map(([a, v]) => [a, v])) };
+  }
   if (t.type === 'power') {
     const td = pwSum('day', 0), wk = pwSum('week', 0), mo = pwSum('month', 0), yr = pwSum('year', 0);
     return { html: head('euro', tileName(t)) + `<div class="kt-v">${eur(td.cost)}<small>heute · ${fmt1(td.grid)} kWh</small></div>` +
@@ -3089,6 +3319,10 @@ function tileTall(t) {
   return null;
 }
 function tileBody2(t, wide) {
+  if (t.type === 'host') {
+    const w = hostWarnings(), head = `<div class="kt-h">${ic('server')}<span>${esc(tileName(t))}</span></div>`;
+    return { warn: w.length > 0, html: head + `<div class="kt-v">${w.length ? w.length : '✓'}<small>${w.length ? esc(w[0]) : `CPU ${Math.round(HOST.cpu)} % · ${Math.round(HOST.temp)} °C`}</small></div>${wide ? `<div class="kt-x">RAM ${Math.round(HOST.ram)} % · Speicher ${Math.round(HOST.disk)} %</div>` : ''}` };
+  }
   if (t.type === 'power') {
     const td = pwSum('day', 0), head = `<div class="kt-h">${ic('euro')}<span>${esc(tileName(t))}</span></div>`;
     if (!wide) return { html: head + `<div class="kt-v">${eur(td.cost)}<small>heute · ${fmt1(td.grid)} kWh</small></div>` };
@@ -3287,6 +3521,44 @@ function openWasteRule(k) {
   openSheet(shead('trash', wName(k), 'Abholung einstellen') + '<div id="wrBody"></div>', () => draw());
 }
 
+/* ---------- HA-Rechner ---------- */
+// Demo-Werte; mit Home Assistant kommen sie aus „System Monitor“, Updates und Backups
+const HOST = { cpu: 14, ram: 46, temp: 52, disk: 38, up: Date.now() - 3.2 * 86400000, updates: 1, backup: Date.now() - 19 * 3600000, online: true, name: 'Shuttle XS35V3L' };
+setInterval(() => {
+  HOST.cpu = clamp(HOST.cpu + (Math.random() - 0.5) * 8 + (14 - HOST.cpu) * 0.1, 3, 98);
+  HOST.temp = clamp(HOST.temp + (Math.random() - 0.5) * 1.2 + (48 + HOST.cpu * 0.15 - HOST.temp) * 0.08, 35, 95);
+  HOST.ram = clamp(HOST.ram + (Math.random() - 0.5) * 1.5, 20, 99);
+}, 5000);
+function hostWarnings() {
+  const L = S.hostWarn || {}, w = [];
+  if (!HOST.online) { w.push('HA-Rechner nicht erreichbar'); return w; }
+  if (HOST.temp >= (L.temp ?? 75)) w.push(`HA-Rechner heiß: ${Math.round(HOST.temp)} °C`);
+  if (HOST.disk >= (L.disk ?? 85)) w.push(`HA-Rechner Speicher fast voll: ${Math.round(HOST.disk)} %`);
+  if (HOST.ram >= (L.ram ?? 90)) w.push(`HA-Rechner Arbeitsspeicher knapp: ${Math.round(HOST.ram)} %`);
+  if (Date.now() - HOST.backup > (L.backupDays ?? 7) * 86400000) w.push('HA-Rechner: Backup zu alt');
+  return w;
+}
+const hostRows = () => {
+  const L = S.hostWarn || {}, b = (v, lim) => `<div class="hbar ${v >= lim ? 'hot' : ''}"><i style="width:${Math.round(v)}%"></i></div>`;
+  return [
+    ['CPU', Math.round(HOST.cpu) + ' %', b(HOST.cpu, 90)],
+    ['Temperatur', Math.round(HOST.temp) + ' °C', b(HOST.temp, L.temp ?? 75)],
+    ['Arbeitsspeicher', Math.round(HOST.ram) + ' %', b(HOST.ram, L.ram ?? 90)],
+    ['Speicherplatz', Math.round(HOST.disk) + ' %', b(HOST.disk, L.disk ?? 85)],
+    ['Läuft seit', durTxt(Date.now() - HOST.up).replace(/ Std .*/, ' Std').replace(/^(\d+) Std$/, (m, h) => h >= 48 ? Math.floor(h / 24) + ' Tagen' : m), ''],
+    ['Updates', HOST.updates ? HOST.updates + ' verfügbar' : 'aktuell', ''],
+    ['Backup', (() => { const b = new Date(HOST.backup), d = Math.floor((new Date(new Date().toDateString()) - new Date(b.toDateString())) / 86400000); return d <= 0 ? 'heute ' + hhmm(b) : d === 1 ? 'gestern ' + hhmm(b) : 'vor ' + d + ' Tagen'; })(), ''],
+  ];
+};
+function hostCard() {
+  const w = hostWarnings();
+  return `<div class="card hostcard">
+    <div class="row"><div class="ricon ${w.length ? '' : 'on'}">${ic('server')}</div><div class="rtxt"><b>${esc(HOST.name)}</b><span>${HOST.online ? 'Verbunden' : 'Nicht erreichbar'} · Demo-Werte</span></div><b style="color:${w.length ? 'var(--warn)' : 'var(--ok)'}">${w.length ? w.length + ' Hinweis' + (w.length > 1 ? 'e' : '') : '✓'}</b></div>
+    ${w.map(t => `<div class="note warnline">${esc(t)}</div>`).join('')}
+    ${hostRows().map(([a, v, bar]) => `<div class="field hrow"><label>${a}</label><span>${v}</span>${bar}</div>`).join('')}</div>`;
+}
+function openHost() { openSheet(shead('server', 'HA-Rechner', 'Home Assistant'), r => { r.insertAdjacentHTML('beforeend', '<div id="hoBody"></div>'); }, () => { const el = $('#hoBody'); if (el) el.innerHTML = hostCard(); }); }
+
 /* ---------- Strom: Verbrauch & Kosten ---------- */
 // Demo: berechneter Tagesverlauf (Haushalt + Solarbank mit Akku). Mit Home Assistant kommen hier die Smart-Meter-Werte.
 const eur = v => (v ?? 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -3374,6 +3646,24 @@ function pwProject(kind) { // Hochrechnung auf den ganzen Zeitraum
   const { a, b, n } = pwRange(kind, 0), s = pwSum(kind, 0), el = Math.max(0.05, (n - a) / 86400000), tot = (b - a) / 86400000;
   return s.cost / el * tot;
 }
+// Wer verbraucht was: Demo-Tageswerte je Steckdose / Messkreis
+const DEV_KWH = { p_tv: 0.32, p_wm: 0.55, p_kaffee: 0.24, p_spuel: 0.85, p_desk: 0.2 };
+function devKwhDay(d, key, frac = 1) {
+  const base = d.type === 'meter' ? (d.kwh ?? 1) : DEV_KWH[d.id] ?? (d.watt || 30) * 4 / 1000;
+  return base * (0.55 + 0.9 * hash01(key + d.id)) * frac;
+}
+function pwSplit(kind, off) {
+  const { a, b, n, t0 } = pwRange(kind, off), devs = DEV.filter(d => (d.type === 'plug' || d.type === 'meter') && !d.hidden);
+  const out = devs.map(d => ({ d, kwh: 0, eur: 0 })); let load = 0, loadEur = 0;
+  for (let d = new Date(a); d < b && d <= t0; d.setDate(d.getDate() + 1)) {
+    const key = ymd(d), frac = +d === +t0 ? (n.getHours() + n.getMinutes() / 60) / 24 : 1, pr = pwPrice(key).price / 100, v = pwVal(new Date(d), n, t0);
+    load += v.grid + v.self; loadEur += (v.grid + v.self) * pr;
+    for (const o of out) { const k = devKwhDay(o.d, key, frac); o.kwh += k; o.eur += k * pr; }
+  }
+  const sum = out.reduce((x, o) => x + o.kwh, 0), sumE = out.reduce((x, o) => x + o.eur, 0);
+  out.sort((x, y) => y.kwh - x.kwh);
+  return { list: out, rest: Math.max(0, load - sum), restEur: Math.max(0, loadEur - sumE), load };
+}
 let PWV = { kind: 'month', off: 0 };
 function openPower() {
   const KINDS = [['day', 'Tag'], ['week', 'Woche'], ['month', 'Monat'], ['year', 'Jahr']];
@@ -3401,6 +3691,10 @@ function openPower() {
         <div class="stat"><span>Solar genutzt</span><b>${fmt1(cur.self)} kWh</b></div>
       </div>
       ${diff != null ? `<div class="note pwcmp ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${Math.abs(Math.round(diff))} % Netzbezug gegenüber ${pn}${off === 0 && kind !== 'day' ? ' (gleicher Zeitpunkt)' : off === 0 ? ' bis zur gleichen Uhrzeit' : ''}</div>` : ''}`;
+    const sp = pwSplit(kind, off), mxs = Math.max(0.01, sp.rest, ...sp.list.map(o => o.kwh));
+    h += `<div class="sectiontitle">Wer verbraucht was?</div><div class="card wvw">${sp.list.map(o => `<div class="row"><div class="ricon">${ic(devIcon(o.d))}</div><div class="rtxt"><b>${esc(o.d.name)}</b><span>${fmt1(o.kwh)} kWh · ${eur(o.eur)} · ${Math.round(o.kwh / Math.max(0.01, sp.load) * 100)} %</span><div class="bar"><i style="width:${o.kwh / mxs * 100}%"></i></div></div></div>`).join('')}
+      <div class="row"><div class="ricon">${ic('grid2')}</div><div class="rtxt"><b>Rest (nicht einzeln gemessen)</b><span>${fmt1(sp.rest)} kWh · ${eur(sp.restEur)} · ${Math.round(sp.rest / Math.max(0.01, sp.load) * 100)} %</span><div class="bar rest"><i style="width:${sp.rest / mxs * 100}%"></i></div></div></div></div>
+      <div class="sub" style="margin:-4px 2px 10px">Gesamtverbrauch der Wohnung ${fmt1(sp.load)} kWh (Netz + Solar). Mehr Geräte messen: Steckdosen oder Shelly-Messkreise im Bearbeiten-Modus hinzufügen.</div>`;
     if (off === 0 && kind !== 'day') h += `<div class="note">Hochrechnung ${kind === 'week' ? 'Woche' : kind === 'month' ? 'Monat' : 'Abrechnungsjahr'}: <b>${eur(pwProject(kind))}</b></div>`;
     const P = S.power || {};
     if (+P.abschlag > 0) {
@@ -3433,6 +3727,22 @@ function adminExtra() {
     <div class="field"><label>Zurück zur Gesamtansicht nach (Sek.)</label>${num('pIdle', S.planIdle ?? 30)}</div>
     <div class="field"><label>Steckdose „viel Verbrauch“ ab (W)</label>${num('pHigh', S.plugHigh ?? 300, 70)}</div>
     <div class="note">0 Sekunden = nie automatisch zurück.</div></div>
+  <div class="sectiontitle">Wetter im Grundriss</div><div class="card">
+    <div class="field"><label>Wetter in der Gesamtansicht</label><label class="tog"><input type="checkbox" id="wxShow" ${S.wxShow !== false ? 'checked' : ''}><span></span></label></div>
+    <div class="field"><label>Wetter testen</label><label class="tog"><input type="checkbox" id="wxT" ${S.wxTest?.on ? 'checked' : ''}><span></span></label></div>
+    ${S.wxTest?.on ? `<div class="field"><label>Wetterart</label><select id="wxK">${opt(WX_KINDS, S.wxTest.kind || 'rain')}</select></div>
+    <div class="field"><label>Stärke <b id="wxIL">${Math.round((S.wxTest.int ?? 0.5) * 100)} %</b></label><input type="range" id="wxI" min="5" max="100" value="${Math.round((S.wxTest.int ?? 0.5) * 100)}" style="max-width:150px;--p:${Math.round((S.wxTest.int ?? 0.5) * 100)}%"></div>
+    <div class="field"><label>Wind <b id="wxWL">${S.wxTest.wind ?? 15} km/h</b></label><input type="range" id="wxW" min="0" max="60" value="${S.wxTest.wind ?? 15}" style="max-width:150px;--p:${(S.wxTest.wind ?? 15) / 60 * 100}%"></div>` : ''}
+    <div class="note">Aktuell: ${(() => { const w = wxNow(); return esc((WX_KINDS.find(x => x[0] === w.kind) || [, w.kind])[1]) + (w.int ? ' · Stärke ' + Math.round(w.int * 100) + ' %' : '') + ' · Wind ' + Math.round(w.wind) + ' km/h' + (w.test ? ' (Test)' : ''); })()}. Gezeigt wird das Wetter nur in der Gesamtansicht, nicht beim Raum-Zoom.</div></div>
+  <div class="sectiontitle" id="admHost">HA-Rechner</div><div id="admHostCard">${hostCard()}</div>
+  <div class="card"><div class="field"><label>Warnung ab Temperatur (°C)</label>${num('hwT', S.hostWarn?.temp ?? 75)}</div>
+    <div class="field"><label>Warnung ab Speicher belegt (%)</label>${num('hwD', S.hostWarn?.disk ?? 85)}</div>
+    <div class="field"><label>Warnung ab Arbeitsspeicher (%)</label>${num('hwR', S.hostWarn?.ram ?? 90)}</div>
+    <div class="field"><label>Backup älter als (Tage)</label>${num('hwB', S.hostWarn?.backupDays ?? 7)}</div></div>
+  <div class="sectiontitle">Fire TV: Apps</div><div class="card">
+    ${(S.tvApps || []).map((a, i) => `<div class="row"><div class="rtxt"><b>${esc(a[0])}</b><span>${esc(a[1] || '')}</span></div><button class="btn danger" data-tvx="${i}" style="flex:none;padding:6px 10px">${ic('trash')}</button></div>`).join('')}
+    <div class="field"><input type="text" id="tvAN" placeholder="Name" style="max-width:none;text-align:left;flex:1"><input type="text" id="tvAP" placeholder="Paketname" style="max-width:none;text-align:left;flex:1.3"><button class="btn primary" id="tvAdd" style="flex:none;padding:8px 12px">${ic('plus')}</button></div>
+    <div class="note">Der Paketname wird erst mit Home Assistant gebraucht, um die App am Fire TV zu starten.</div></div>
   <div class="sectiontitle">Strom</div><div class="card">
     <div class="field"><label>Arbeitspreis (ct/kWh)</label><input type="number" step="0.01" id="pwP" value="${S.power.price}" style="max-width:80px"></div>
     <div class="field"><label>Grundpreis (€/Monat)</label><input type="number" step="0.01" id="pwB" value="${S.power.base}" style="max-width:80px"></div>
@@ -3462,6 +3772,17 @@ function bindAdminExtra(el, save) {
   const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
   el.querySelectorAll('[data-wr]').forEach(r => r.onclick = () => openWasteRule(r.dataset.wr));
   $('#wRem', el).onchange = e => { W.remind = e.target.value || '18:00'; saveSettings(); };
+  $('#wxShow', el).onchange = e => { S.wxShow = e.target.checked; saveSettings(); dirty = true; };
+  $('#wxT', el).onchange = e => { S.wxTest = Object.assign({ kind: 'rain', int: 0.5, wind: 15 }, S.wxTest || {}, { on: e.target.checked }); saveSettings(); updateScene(); dirty = true; renderAdmin(); };
+  if ($('#wxK', el)) {
+    $('#wxK', el).onchange = e => { S.wxTest.kind = e.target.value; saveSettings(); updateScene(); dirty = true; };
+    const sl = (id, lab, f, fmt) => { const i = $('#' + id, el); i.oninput = () => { i.style.setProperty('--p', (i.value - i.min) / (i.max - i.min) * 100 + '%'); $('#' + lab, el).textContent = fmt(i.value); f(+i.value); dirty = true; }; i.onchange = () => { saveSettings(); updateScene(); }; };
+    sl('wxI', 'wxIL', v => S.wxTest.int = v / 100, v => v + ' %'); sl('wxW', 'wxWL', v => S.wxTest.wind = v, v => v + ' km/h');
+  }
+  S.hostWarn = S.hostWarn || {};
+  n('hwT', v => S.hostWarn.temp = v); n('hwD', v => S.hostWarn.disk = v); n('hwR', v => S.hostWarn.ram = v); n('hwB', v => S.hostWarn.backupDays = v);
+  el.querySelectorAll('[data-tvx]').forEach(b => b.onclick = () => { S.tvApps.splice(+b.dataset.tvx, 1); saveSettings(); renderAdmin(); });
+  $('#tvAdd', el).onclick = () => { const nm = $('#tvAN', el).value.trim(); if (!nm) return toast('Namen eintragen'); S.tvApps = S.tvApps || []; S.tvApps.push([nm, $('#tvAP', el).value.trim()]); saveSettings(); renderAdmin(); };
   const PW = S.power, pv = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(i.value); saveSettings(); refresh(); }; };
   pv('pwP', v => PW.price = +v || 0); pv('pwB', v => PW.base = +v || 0); pv('pwA', v => PW.abschlag = +v || 0); pv('pwS', v => { if (v) PW.start = v.slice(5); });
   el.querySelectorAll('[data-pwx]').forEach(b => b.onclick = () => { PW.changes.splice(+b.dataset.pwx, 1); saveSettings(); renderAdmin(); });

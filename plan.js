@@ -22,9 +22,9 @@ const DEFAULTS = {
     { id: 'q_aus', name: 'Alles aus', icon: 'power', acts: {
       l_wz: 'off', l_steh: 'off', l_ess: 'off', l_sz: 'off', l_nacht: 'off', l_kind: 'off', l_diele: 'off',
       s_bad: 'off', s_kueche: 'off', s_terrasse: 'off', p_tv: 'off', p_kaffee: 'off', p_desk: 'off',
-      sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause' } },
+      sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause', tv_wz: 'off', tv_sz: 'off' } },
     { id: 'q_kino', name: 'Kino', icon: 'film', acts: {
-      c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play' } },
+      c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play', tv_wz: 'app:Netflix' } },
   ],
   // Raumklima: Luftfeuchte-Grenzen (%) und Wohlfühltemperatur je Raum (°C von–bis)
   climate: { ok: 60, warn: 60, urgent: 70, dry: 35,
@@ -34,6 +34,11 @@ const DEFAULTS = {
   plugHigh: 300,                // Grundriss: Steckdose zeigt „viel Verbrauch“ ab … Watt
   // Müllabfuhr: Rhythmus je Tonne (every = Wochen, start = Datum einer Abholung), Erinnerung am Vortag
   waste: { remind: '18:00', rules: [], ics: [] },
+  wxShow: true,                 // Wetter in der Gesamtansicht des Grundrisses
+  hostWarn: { temp: 75, disk: 85, ram: 90, backupDays: 7 }, // HA-Rechner: Warnung ab … °C / % / Tage ohne Backup
+  tvApps: [                     // Fire TV: App-Schnellstart (Name, Paketname für Home Assistant)
+    ['Netflix', 'com.netflix.ninja'], ['YouTube', 'com.amazon.firetv.youtube'], ['Prime Video', 'com.amazon.avod'], ['Disney+', 'com.disney.disneyplus'],
+    ['ARD Mediathek', 'de.swr.avp.ard.tv'], ['ZDFmediathek', 'com.zdf.android.mediathek'], ['Joyn', 'de.prosiebensat1digital.seventv'], ['Spotify', 'com.spotify.tv.android']],
   power: { price: 35, base: 12, abschlag: 60, start: '01-01', changes: [] }, // Strom: ct/kWh, €/Monat Grundpreis, €/Monat Abschlag, Beginn Abrechnungsjahr (MM-TT)
   people: [],                   // Wer ist zu Hause – Personen werden in der App angelegt
   // Kachel-Seiten (Tab „Kacheln“). Typen: light, speaker, plug, cover, heat, sensor, energy, weather, transit, quick, clock, calendar,
@@ -185,6 +190,13 @@ const DEVICES = [
   { id: 'sp_kind', type: 'speaker', name: 'Play:5',    room: 'kind',    x: 7.1,  y: 1.85, brand: 'Sonos', model: 'Play:5 (1. Generation)', s1: true, st: { playing: false, vol: 30, muted: false, idx: 5, pos: 0, group: null } },
   { id: 'sp_sz',   type: 'speaker', name: 'Play:5',    room: 'schlafen', x: 9.98, y: 0.6, brand: 'Sonos', model: 'Play:5 (2. Generation)', st: { playing: false, vol: 18, muted: false, idx: 3, pos: 0, group: null } },
   { id: 'sp_wz',   type: 'speaker', name: 'Heimkino',  room: 'wohnen',  x: 8.7,  y: 4.72, brand: 'Sonos', model: 'Soundbar + Sub + 2× Play:1', icon: 'soundbar', home: true,
-    st: { playing: false, vol: 35, muted: false, idx: 8, pos: 0, group: null, sub: true, surround: true, night: false, speech: false } },
+    st: { playing: false, vol: 35, muted: false, idx: 8, pos: 0, group: null, sub: true, surround: true, night: false, speech: false, subLvl: 0, surLvl: 0, surMode: 'ambient' } },
+  // Heimkino-Lautsprecher: gehören zur Soundbar (parent), Rolle sub | sl | sr
+  { id: 'sp_sub',  type: 'satellite', name: 'Subwoofer',     room: 'wohnen', x: 9.35, y: 4.6,  brand: 'Sonos', model: 'Sub', parent: 'sp_wz', role: 'sub', st: {} },
+  { id: 'sp_sl',   type: 'satellite', name: 'Surround links', room: 'wohnen', x: 6.3,  y: 7.4,  brand: 'Sonos', model: 'Play:1', parent: 'sp_wz', role: 'sl', st: {} },
+  { id: 'sp_sr',   type: 'satellite', name: 'Surround rechts', room: 'wohnen', x: 9.4, y: 7.4,  brand: 'Sonos', model: 'Play:1', parent: 'sp_wz', role: 'sr', st: {} },
+  // Fernseher mit Fire TV Stick
+  { id: 'tv_wz',   type: 'tv', name: 'Fernseher',      room: 'wohnen',   x: 8.0,  y: 4.4,  brand: 'Amazon', model: 'Fire TV Stick', st: { on: false, app: '' } },
+  { id: 'tv_sz',   type: 'tv', name: 'Fernseher',      room: 'schlafen', x: 12.4, y: 2.4,  brand: 'Amazon', model: 'Fire TV Stick', st: { on: false, app: '' } },
   { id: 'sol',     type: 'solar', name: 'Solarbank',   room: 'terrasse', x: 11.05, y: 8.45, brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 46, out: 200, today: 0 } },
 ];

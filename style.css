@@ -908,3 +908,33 @@ input[type=range].ctr::-webkit-slider-thumb{background:#fff!important;box-shadow
 .pwchart .legend{margin-top:8px}
 .pwcmp.up{color:var(--warn)}.pwcmp.down{color:var(--ok)}
 .th-cyber .pwnav button{border-radius:0}
+
+/* v0.10 – Fire TV, Heimkino, HA-Rechner, Wer verbraucht was */
+.remote{display:flex;flex-direction:column;align-items:center;gap:12px;margin:6px 0 12px}
+.rpad{display:grid;grid-template-columns:repeat(3,62px);grid-template-rows:repeat(3,62px);gap:6px}
+.rpad .u{grid-column:2;grid-row:1}.rpad .l{grid-column:1;grid-row:2}.rpad .ok{grid-column:2;grid-row:2}.rpad .r{grid-column:3;grid-row:2}.rpad .d{grid-column:2;grid-row:3}
+.rk{border-radius:16px;background:var(--surface2);box-shadow:0 0 0 1px var(--line);font-weight:800;font-size:16px;color:var(--text);display:flex;align-items:center;justify-content:center;gap:4px;padding:10px 12px;-webkit-user-select:none;user-select:none}
+.rk svg.ic{width:18px;height:18px}
+.rk.ok{border-radius:50%;background:var(--accent);color:#fff}
+.rk.hit{transform:scale(.92);background:color-mix(in srgb,var(--accent) 30%,var(--surface2))}
+.rrow{display:flex;gap:8px;width:100%}.rrow .rk{flex:1}
+.apps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.app{padding:12px 6px;border-radius:12px;background:var(--surface2);box-shadow:0 0 0 1px var(--line);font-weight:700;font-size:13px;color:var(--text)}
+.app.on{background:var(--accent);color:#fff}
+.th-steam .rk,.th-steam .app{border-radius:8px;background:linear-gradient(180deg,#f0d07c,#b98a33);color:#2a170c;font-family:var(--fh)}
+.th-steam .rk.ok,.th-steam .app.on{background:linear-gradient(180deg,#d07a4a,#8f3e1c);color:#fff}
+.th-cyber .rk,.th-cyber .app{border-radius:0;clip-path:var(--cut-s);background:rgba(252,238,10,.08);color:var(--accent);font-family:var(--fh)}
+.th-cyber .rk.ok,.th-cyber .app.on{background:var(--accent);color:#000}
+.hostcard .hrow{display:grid;grid-template-columns:1fr auto;gap:4px 10px;min-height:0;padding:9px 16px}
+.hostcard .hrow span{font-weight:700;font-variant-numeric:tabular-nums}
+.hbar{grid-column:1/-1;height:5px;border-radius:3px;background:color-mix(in srgb,var(--muted) 18%,transparent);overflow:hidden}
+.hbar i{display:block;height:100%;background:var(--ok);border-radius:3px}
+.hbar.hot i{background:var(--warn)}
+.note.warnline{color:var(--warn);font-weight:700;border-top:1px solid var(--line)}
+.wvw .bar{height:5px;margin-top:5px;border-radius:3px;background:color-mix(in srgb,var(--muted) 16%,transparent);overflow:hidden}
+.wvw .bar i{display:block;height:100%;background:var(--c-cons);border-radius:3px}
+.wvw .bar.rest i{background:var(--muted)}
+.badge.on.tv .dot{background:#4f6bff;color:#fff;box-shadow:0 0 16px 3px rgba(90,120,255,.6)}
+.badge.on.satellite .dot{background:var(--accent);color:#fff}
+.badge.satellite:not(.on) .dot{opacity:.6}
+.th-cyber .badge.on.tv .dot{--nc:#4f6bff}
