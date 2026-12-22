@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.4';
+const VERSION = '0.4.1';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1756,20 +1756,29 @@ document.addEventListener('gesturechange', e => e.preventDefault());
 document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest('#planWrap')) e.preventDefault(); }, { passive: false });
 
 /* iOS-Home-Bildschirm-App: Höhe manchmal zu kurz (Streifen unter der Tab-Leiste) */
+function isStandalone() {
+  try { return !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches); } catch (e) { return !!navigator.standalone; }
+}
+let GAP = 0;
 function fitHeight() {
+  // iOS 26: Home-Bildschirm-App meldet weniger Höhe als der Bildschirm hat. Dann wird die Seite selbst
+  // um die fehlende Höhe verlängert und alles darin platziert (statt am abgeschnittenen Rand verankert).
+  const html = document.documentElement;
   let gap = 0;
-  if (navigator.standalone) {
+  if (isStandalone()) {
     const portrait = window.innerHeight >= window.innerWidth;
     const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
     const d = full - window.innerHeight;
     if (d > 0 && d < 200) gap = d;
   }
-  document.documentElement.style.setProperty('--gap', gap + 'px');
-  if (typeof resize === 'function' && W) { resize(); }
+  GAP = gap;
+  html.classList.toggle('gapfix', gap > 0);
+  html.style.setProperty('--gapfix', gap + 'px');
 }
 window.addEventListener('resize', fitHeight);
 window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
 fitHeight();
+const safeTop = () => { const p = document.createElement('div'); p.style.cssText = 'position:absolute;visibility:hidden;padding-top:env(safe-area-inset-top)'; document.body.appendChild(p); const v = p.offsetHeight; p.remove(); return v; };
 
 /* Diagnose: Berührungspunkte anzeigen (Verwaltung → Diagnose) */
 let touchDebug = false;
@@ -1777,7 +1786,7 @@ document.addEventListener('pointerdown', e => {
   if (!touchDebug) return;
   const d = document.createElement('div'); d.className = 'tdot';
   d.style.left = e.clientX + 'px'; d.style.top = e.clientY + 'px';
-  d.textContent = `scroll ${Math.round(window.scrollY)} · vv ${window.visualViewport ? Math.round(visualViewport.offsetTop) + '/' + visualViewport.scale.toFixed(2) : '-'} · h ${window.innerHeight}/${screen.height}`;
+  d.textContent = `scroll ${Math.round(window.scrollY)} · vv ${window.visualViewport ? Math.round(visualViewport.offsetTop) + '/' + visualViewport.scale.toFixed(2) : '-'} · h ${window.innerHeight}/${screen.height} · top ${safeTop()} · app ${isStandalone() ? 'ja' : 'nein'} · gap ${GAP}`;
   document.body.appendChild(d); setTimeout(() => d.remove(), 2500);
 }, true);
 
@@ -1793,6 +1802,16 @@ buildOverlay();
 renderQuick();
 updateScene();
 window.addEventListener('resize', () => { resize(); fitView(); });
+// Zeichenfläche bei jeder Größenänderung des Grundriss-Bereichs anpassen (z. B. nach Schrift-Nachladen)
+if (window.ResizeObserver) new ResizeObserver(() => {
+  const r = wrap.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  if (Math.abs(r.width - W) > 0.5 || Math.abs(r.height - H) > 0.5) {
+    const oW = W, oH = H; resize();
+    if (oW && oH) { view.ox += (W - oW) / 2; view.oy += (H - oH) / 2; }
+    dirty = true;
+  }
+}).observe(wrap);
 resize(); fitView();
 simTick();
 setInterval(simTick, 2000);

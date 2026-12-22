@@ -258,10 +258,10 @@ input,select,textarea{font-size:16px!important}
 .tdot{position:fixed;z-index:200;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#ff2d55;
   box-shadow:0 0 0 3px rgba(255,45,85,.35);pointer-events:none;font-size:10px;font-weight:700;color:#ff2d55;white-space:nowrap;text-indent:20px;line-height:14px}
 
-/* v0.2.3: volle Höhe auf dem iPhone (Ausgleich --gap) */
-#app,.backdrop,.lock{bottom:calc(-1 * var(--gap,0px))}
-.sheet{bottom:calc(-1 * var(--gap,0px))}
-.popover{bottom:calc(env(safe-area-inset-bottom) + 130px - var(--gap,0px))}
+/* v0.4.1: iOS-26-Höhenfehler – Seite verlängern statt am Rand verankern */
+html.gapfix{height:calc(100% + var(--gapfix,0px))}
+html.gapfix body{height:100%;position:relative}
+html.gapfix #app,html.gapfix .backdrop,html.gapfix .lock,html.gapfix .sheet,html.gapfix .popover,html.gapfix .toast{position:absolute}
 .rlabel{text-shadow:0 1px 2px rgba(255,255,255,.5)}
 .dark .rlabel,.rlabel.night{text-shadow:0 1px 3px rgba(0,0,0,.7)}
 
