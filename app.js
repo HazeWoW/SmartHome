@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.4.2';
+const VERSION = '0.5';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -61,6 +61,15 @@ const IC = {
   vol: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12"/>',
   mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l4.5 5M21.5 9.5l-4.5 5"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.7-.9 1.4-1.8-.3-.9.3-1.8 1.3-1.8H17a4 4 0 0 0 4-4c0-5.6-4-10.4-9-10.4z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z"/>',
+  cloudsun: '<path d="M10 2.5v1.5M4.6 4.6l1 1M2.5 10H4M15.4 5.6l1-1"/><path d="M6.6 11.5a3.6 3.6 0 0 1 6.8-2.6"/><path d="M8.5 20.5h9a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.6 1.2 2.9 2.9 0 0 0 .2 5.8z"/>',
+  rain: '<path d="M7 14h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 14z"/><path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3"/>',
+  snow: '<path d="M7 14h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 14z"/><path d="M8 18h.01M12 19.5h.01M16 18h.01M10 21.5h.01M14 21.5h.01"/>',
+  fog: '<path d="M4 8h16M3 12h18M5 16h14M8 20h8"/>',
+  storm: '<path d="M7 14h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 14z"/><path d="M12.5 13.5L10 18h4l-2.5 4.5"/>',
+  wind: '<path d="M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h6"/>',
+  transit: '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10.5h14M8 21l1.5-4M16 21l-1.5-4"/><circle cx="8.5" cy="13.8" r=".9"/><circle cx="15.5" cy="13.8" r=".9"/>',
+  tiles: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/>',
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
@@ -1247,6 +1256,7 @@ function showTab(id) {
   if (id === 'v-energy') renderEnergy();
   if (id === 'v-log') renderLog();
   if (id === 'v-admin') renderAdmin();
+  if (id === 'v-tiles') renderTiles();
 }
 $('#tabbar').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); });
 $$('#tabbar [data-ic]').forEach(i => i.outerHTML = ic(i.dataset.ic));
@@ -1581,6 +1591,7 @@ function refresh() {
     if (sheetUpdate) sheetUpdate();
     if (curTab === 'v-rooms') updateValues($('#roomsList'));
     if (curTab === 'v-energy') updateEnergy();
+    if (curTab === 'v-tiles') updateTiles();
   });
 }
 
@@ -1788,6 +1799,356 @@ document.addEventListener('pointerdown', e => {
   d.textContent = `scroll ${Math.round(window.scrollY)} · vv ${window.visualViewport ? Math.round(visualViewport.offsetTop) + '/' + visualViewport.scale.toFixed(2) : '-'} · h ${window.innerHeight}/${screen.height} · top ${safeTop()} · app ${isStandalone() ? 'ja' : 'nein'} · gap ${GAP}`;
   document.body.appendChild(d); setTimeout(() => d.remove(), 2500);
 }, true);
+
+/* =====================================================================
+   KACHELN – Übersichtsseiten (v0.5)
+   ===================================================================== */
+const CAT = {
+  light: { name: 'Licht', icon: 'bulb', types: ['light', 'switch'] },
+  speaker: { name: 'Lautsprecher', icon: 'speaker', types: ['speaker'] },
+  plug: { name: 'Steckdosen', icon: 'plug', types: ['plug'] },
+  cover: { name: 'Rollos', icon: 'blinds', types: ['cover'] },
+  heat: { name: 'Heizung', icon: 'thermo', types: ['thermostat'] },
+  sensor: { name: 'Sensoren', icon: 'motion', types: ['motion', 'presence', 'contact', 'camera'] },
+};
+const TILE_TYPES = [
+  ['light', 'Licht'], ['speaker', 'Lautsprecher'], ['plug', 'Steckdosen'], ['cover', 'Rollos'], ['heat', 'Heizung'], ['sensor', 'Sensoren'],
+  ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum']];
+const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock' };
+const tileName = t => t.title || (CAT[t.type] ? CAT[t.type].name + (t.room ? ' · ' + roomName(t.room) : '') : (TILE_TYPES.find(x => x[0] === t.type) || [, ''])[1]);
+const catDevs = (cat, room) => DEV.filter(d => CAT[cat].types.includes(d.type) && !d.hidden && (!room || d.room === room));
+const rel = d => { if (!d) return '–'; const m = Math.round((now() - d) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} Min.` : hhmm(d); };
+
+function catSummary(cat, room) {
+  const ds = catDevs(cat, room), n = ds.length;
+  if (!n) return { v: '–', s: 'keine Geräte', on: false };
+  if (cat === 'light') { const on = ds.filter(d => d.st.on); return { v: on.length, s: `von ${n} an`, on: on.length > 0, x: on.map(d => `${d.name} · ${roomName(d.room)}`).join(', ') }; }
+  if (cat === 'speaker') { const p = ds.filter(d => d.st.playing); return { v: p.length, s: p.length === 1 ? 'spielt' : 'spielen', on: p.length > 0, x: p.length ? `♪ ${trackOf(p[0].st)[0]} · ${roomName(p[0].room)}` : 'alles still' }; }
+  if (cat === 'plug') { const on = ds.filter(d => d.st.on), w = on.reduce((a, d) => a + d.st.w, 0); return { v: on.length, s: `von ${n} an · ${fmtW(w)}`, on: on.length > 0, x: on.map(d => d.name).join(', ') }; }
+  if (cat === 'cover') { const o = ds.filter(d => d.st.pos > 0).length; return { v: o, s: `offen · ${n - o} zu`, on: o > 0, x: ds.map(d => `${roomName(d.room)} ${Math.round(d.st.pos)} %`).join(' · ') }; }
+  if (cat === 'heat') { const d = ds[0], h = ds.some(isOn); return { v: fmt1(d.st.cur) + '°', s: d.st.mode === 'heat' ? `Soll ${fmt1(d.st.target)}° · ${h ? 'heizt' : 'erreicht'}` : 'aus', on: h, x: ds.length > 1 ? `${ds.length} Thermostate` : roomName(d.room) }; }
+  if (cat === 'sensor') {
+    const m = ds.filter(d => d.type === 'motion' && d.st.last).sort((a, b) => b.st.last - a.st.last)[0];
+    const act = ds.filter(d => isOn(d) && d.type !== 'camera').length, w = warnings().filter(x => ds.includes(x.d)).length;
+    return { v: act, s: act === 1 ? 'aktiv' : 'aktiv', on: act > 0, warn: w, x: (m ? `Bewegung ${roomName(m.room)} ${rel(m.st.last)}` : 'keine Bewegung') + (w ? ` · ${w} Hinweis` : '') };
+  }
+}
+
+/* ---------- Wetter (Open-Meteo) ---------- */
+const WMO = { 0: 'Klar', 1: 'Überwiegend klar', 2: 'Teils bewölkt', 3: 'Bedeckt', 45: 'Nebel', 48: 'Reifnebel', 51: 'Leichter Niesel', 53: 'Nieselregen', 55: 'Starker Niesel',
+  56: 'Gefrierender Niesel', 57: 'Gefrierender Niesel', 61: 'Leichter Regen', 63: 'Regen', 65: 'Starker Regen', 66: 'Gefrierender Regen', 67: 'Gefrierender Regen',
+  71: 'Leichter Schnee', 73: 'Schneefall', 75: 'Starker Schnee', 77: 'Schneegriesel', 80: 'Regenschauer', 81: 'Regenschauer', 82: 'Starke Schauer',
+  85: 'Schneeschauer', 86: 'Schneeschauer', 95: 'Gewitter', 96: 'Gewitter, Hagel', 99: 'Gewitter, Hagel' };
+const wIcon = (c, day = 1) => c === 0 || c === 1 ? (day ? 'sun' : 'moon') : c === 2 ? 'cloudsun' : c === 3 ? 'cloud' : c <= 48 ? 'fog' : c >= 95 ? 'storm' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? 'snow' : 'rain';
+let WX = { data: null, t: 0, err: null, busy: false, key: '' };
+function weather() {
+  const key = S.lat + ',' + S.lon;
+  if (!WX.busy && (key !== WX.key || Date.now() - WX.t > 10 * 60000)) {
+    WX.busy = true; WX.key = key;
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${S.lat}&longitude=${S.lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=6`)
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(j => { WX.data = j; WX.err = null; WX.t = Date.now(); })
+      .catch(e => { WX.err = 'Wetter nicht erreichbar'; WX.t = Date.now() - 9 * 60000; })
+      .finally(() => { WX.busy = false; refresh(); });
+  }
+  return WX.data;
+}
+function wxHours(j, n) {
+  const h = j.hourly, nowIso = Date.now(); const out = [];
+  for (let i = 0; i < h.time.length && out.length < n; i++) { const t = new Date(h.time[i]); if (t.getTime() + 3600000 < nowIso) continue; out.push({ t, temp: h.temperature_2m[i], p: h.precipitation_probability[i], c: h.weather_code[i], day: h.is_day[i] }); }
+  return out;
+}
+
+/* ---------- Fahrplan (BVG/VBB transport.rest) ---------- */
+const TR_API = 'https://v6.bvg.transport.rest';
+const DEP = {}; // stopId -> {list, t, err, busy}
+const PROD_COL = { subway: '#115d91', suburban: '#008d4f', tram: '#be1414', bus: '#a5027d', regional: '#e30613', express: '#e30613', ferry: '#0080ba' };
+function departures(stopId) {
+  const c = DEP[stopId] || (DEP[stopId] = { list: null, t: 0, err: null, busy: false });
+  if (!c.busy && Date.now() - c.t > 30000) {
+    c.busy = true;
+    fetch(`${TR_API}/stops/${encodeURIComponent(stopId)}/departures?duration=90&results=40`)
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(j => { c.list = Array.isArray(j) ? j : (j.departures || []); c.err = null; c.t = Date.now(); })
+      .catch(() => { c.err = 'Fahrplan nicht erreichbar'; c.t = Date.now() - 15000; })
+      .finally(() => { c.busy = false; refresh(); });
+  }
+  return c;
+}
+function depFiltered(t, list) {
+  const lines = (t.lines || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  const dir = (t.dir || '').trim().toLowerCase();
+  return (list || []).filter(d => {
+    const ln = (d.line?.name || '').toLowerCase();
+    if (lines.length && !lines.includes(ln)) return false;
+    if (dir && !(d.direction || '').toLowerCase().includes(dir)) return false;
+    return true;
+  }).map(d => {
+    const when = new Date(d.when || d.plannedWhen), min = Math.round((when - Date.now()) / 60000);
+    return { line: d.line?.name || '?', prod: d.line?.product, dir: d.direction || '', min, delay: d.delay != null ? Math.round(d.delay / 60) : null, cancel: !!d.cancelled, when, plat: d.platform };
+  }).filter(d => d.min >= -1).sort((a, b) => a.when - b.when);
+}
+function depRow(d, walk) {
+  const late = walk && d.min < walk;
+  return `<div class="dep ${late ? 'late' : ''} ${d.cancel ? 'cxl' : ''}"><span class="ln" style="background:${PROD_COL[d.prod] || '#555'}">${esc(d.line)}</span>
+    <span class="dd">${esc(d.dir)}</span><span class="dm">${d.cancel ? 'fällt aus' : d.min <= 0 ? 'jetzt' : d.min + ' Min'}${d.delay ? `<em>+${d.delay}</em>` : ''}</span></div>`;
+}
+
+/* ---------- Kachel-Inhalt ---------- */
+function tileBody(t) {
+  const wide = t.size === 'w';
+  if (CAT[t.type]) {
+    const s = catSummary(t.type, t.room);
+    return { on: s.on, warn: s.warn, html: `<div class="kt-h">${ic(CAT[t.type].icon)}<span>${esc(tileName(t))}</span></div>
+      <div class="kt-v">${s.v}<small>${esc(s.s)}</small></div>${wide && s.x ? `<div class="kt-x">${esc(s.x)}</div>` : ''}` };
+  }
+  if (t.type === 'energy') {
+    const so = SOL();
+    return { on: (so?.st.pv || 0) > 0, html: `<div class="kt-h">${ic('bolt')}<span>${esc(tileName(t))}</span></div>
+      <div class="kt-v">${fmtW(sim.cons)}<small>Verbrauch</small></div>
+      <div class="kt-x">${ic('sun')} ${fmtW(so?.st.pv || 0)} &nbsp; ${ic('battery')} ${so ? Math.round(so.st.soc) : '–'} %${wide ? ` &nbsp; ${ic('grid2')} ${sim.grid >= 0 ? 'Netz ' + fmtW(sim.grid) : 'Einspeisung ' + fmtW(-sim.grid)}` : ''}</div>` };
+  }
+  if (t.type === 'clock') {
+    const n = now();
+    return { on: false, html: `<div class="kt-clock">${hhmm(n)}</div><div class="kt-x">${n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div>` };
+  }
+  if (t.type === 'quick') {
+    const q = S.quick.find(x => x.id === t.q);
+    return { on: false, quick: true, html: q ? `<div class="kt-q">${ic(q.icon)}<b>${esc(t.title || q.name)}</b></div>` : `<div class="kt-h">${ic('star')}<span>Schnellaktion</span></div><div class="kt-x">Antippen im Bearbeiten-Modus zum Auswählen</div>` };
+  }
+  if (t.type === 'weather') {
+    const j = weather();
+    if (!j) return { html: `<div class="kt-h">${ic('cloudsun')}<span>${esc(tileName(t))}</span></div><div class="kt-x">${WX.err ? esc(WX.err) : 'Lädt …'}</div>` };
+    const c = j.current;
+    const hrs = wide ? wxHours(j, 6).slice(1).map(h => `<span>${String(h.t.getHours()).padStart(2, '0')}<i>${ic(wIcon(h.c, h.day))}</i>${Math.round(h.temp)}°</span>`).join('') : '';
+    return { on: false, html: `<div class="kt-h">${ic(wIcon(c.weather_code, c.is_day))}<span>${esc(t.title || S.ortName || 'Wetter')}</span></div>
+      <div class="kt-v">${Math.round(c.temperature_2m)}°<small>${esc(WMO[c.weather_code] || '')}</small></div>
+      ${wide ? `<div class="kt-hours">${hrs}</div>` : `<div class="kt-x">${ic('wind')} ${Math.round(c.wind_speed_10m)} km/h</div>`}` };
+  }
+  if (t.type === 'transit') {
+    if (!t.stop) return { html: `<div class="kt-h">${ic('transit')}<span>Fahrplan</span></div><div class="kt-x">Haltestelle wählen – antippen</div>` };
+    const c = departures(t.stop.id), deps = depFiltered(t, c.list).slice(0, t.count || (wide ? 3 : 2));
+    return { html: `<div class="kt-h">${ic('transit')}<span>${esc(t.title || t.stop.name)}</span></div>
+      <div class="deps">${c.list ? (deps.length ? deps.map(d => depRow(d, t.walk)).join('') : '<div class="kt-x">Keine Abfahrten</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>` };
+  }
+  return { html: '' };
+}
+
+/* ---------- Seiten rendern ---------- */
+let tEdit = false, tIdx = 0;
+const TP = () => S.tiles.pages;
+function renderTiles() {
+  if (!S.tiles || !S.tiles.pages || !S.tiles.pages.length) S.tiles = deep(DEFAULTS.tiles);
+  tIdx = clamp(tIdx, 0, TP().length - 1);
+  const wrapEl = $('#tPages');
+  wrapEl.classList.toggle('editing', tEdit);
+  wrapEl.innerHTML = TP().map((p, pi) => `<div class="tpage" data-page="${pi}"><div class="tgrid">
+    ${p.tiles.map(t => `<div class="kt ${t.size === 'w' ? 'w' : 's'} kt-${t.type}" data-tile="${t.id}" data-p="${pi}">
+      <div class="kt-in"></div>${tEdit ? `<button class="kt-del" data-del="${t.id}">${ic('x')}</button><button class="kt-size" data-size="${t.id}">${t.size === 'w' ? '1×' : '2×'}</button>` : ''}</div>`).join('')}
+    ${tEdit ? `<button class="kt kt-add s" data-add="${pi}">${ic('plus')}<span>Kachel</span></button>` : ''}
+  </div></div>`).join('');
+  $('#tDots').innerHTML = TP().length > 1 ? TP().map((p, i) => `<button data-dot="${i}" class="${i === tIdx ? 'on' : ''}"></button>`).join('') : '';
+  $('#tilesTitle').textContent = TP()[tIdx].name;
+  $('#tilesEdit').classList.toggle('active', tEdit);
+  const bar = $('#tPageBar');
+  bar.classList.toggle('hidden', !tEdit);
+  if (tEdit) {
+    bar.innerHTML = `<input type="text" id="tpName" value="${esc(TP()[tIdx].name)}"><button class="btn" id="tpNew">${ic('plus')} Seite</button><button class="btn danger" id="tpDel">${ic('trash')}</button>`;
+    $('#tpName').onchange = e => { TP()[tIdx].name = e.target.value.trim() || 'Seite'; saveSettings(); $('#tilesTitle').textContent = TP()[tIdx].name; };
+    $('#tpNew').onclick = () => { TP().push({ id: 'p' + Date.now().toString(36), name: 'Seite ' + (TP().length + 1), tiles: [] }); tIdx = TP().length - 1; saveSettings(); renderTiles(); };
+    $('#tpDel').onclick = () => {
+      if (TP().length < 2) return toast('Die letzte Seite bleibt');
+      if (!confirm(`Seite „${TP()[tIdx].name}“ mit allen Kacheln löschen?`)) return;
+      TP().splice(tIdx, 1); tIdx = Math.max(0, tIdx - 1); saveSettings(); renderTiles();
+    };
+  }
+  requestAnimationFrame(() => { wrapEl.scrollLeft = tIdx * wrapEl.clientWidth; });
+  updateTiles(true);
+}
+function updateTiles(force) {
+  for (const el of $$('#tPages .kt[data-tile]')) {
+    const p = TP()[+el.dataset.p], t = p && p.tiles.find(x => x.id === el.dataset.tile); if (!t) continue;
+    const b = tileBody(t), inn = el.firstElementChild;
+    if (force || inn._h !== b.html) { inn.innerHTML = b.html; inn._h = b.html; }
+    el.classList.toggle('on', !!b.on); el.classList.toggle('warn', !!b.warn); el.classList.toggle('quick', !!b.quick);
+  }
+}
+function tileTap(t) {
+  if (tEdit) return openTileConfig(t);
+  if (CAT[t.type]) return openCategory(t.type, t.room, tileName(t));
+  if (t.type === 'energy') return showTab('v-energy');
+  if (t.type === 'weather') return openWeather();
+  if (t.type === 'transit') return t.stop ? openTransit(t) : openTileConfig(t);
+  if (t.type === 'quick') { const q = S.quick.find(x => x.id === t.q); if (q) runQuick(q); else openTileConfig(t); }
+}
+const findTile = id => { for (const p of TP()) { const t = p.tiles.find(x => x.id === id); if (t) return [p, t]; } return [null, null]; };
+
+/* Gesten: Tippen, im Bearbeiten-Modus ziehen zum Umsortieren */
+(function tileGestures() {
+  const root = $('#tPages'); let D = null;
+  root.addEventListener('pointerdown', e => {
+    const del = e.target.closest('[data-del]'), sz = e.target.closest('[data-size]'), add = e.target.closest('[data-add]');
+    if (del || sz || add) return;
+    const el = e.target.closest('.kt[data-tile]'); if (!el) return;
+    D = { el, id: el.dataset.tile, x: e.clientX, y: e.clientY, moved: false, pid: e.pointerId, over: null };
+  });
+  root.addEventListener('pointermove', e => {
+    if (!D || e.pointerId !== D.pid) return;
+    const dx = e.clientX - D.x, dy = e.clientY - D.y;
+    if (!D.moved && Math.hypot(dx, dy) > 8) { D.moved = true; if (tEdit) { try { root.setPointerCapture(e.pointerId); } catch (_) {} D.el.classList.add('drag'); } }
+    if (!D.moved || !tEdit) return;
+    D.el.style.transform = `translate(${dx}px,${dy}px) scale(1.04)`;
+    D.el.style.pointerEvents = 'none';
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.kt[data-tile]');
+    D.el.style.pointerEvents = '';
+    if (D.over && D.over !== over) D.over.classList.remove('over');
+    D.over = over && over !== D.el ? over : null; if (D.over) D.over.classList.add('over');
+  });
+  const end = e => {
+    if (!D || e.pointerId !== D.pid) return;
+    const d = D; D = null;
+    if (!d.moved) { const [, t] = findTile(d.id); if (t) tileTap(t); return; }
+    if (!tEdit) return;
+    d.el.classList.remove('drag'); d.el.style.transform = '';
+    if (d.over) {
+      d.over.classList.remove('over');
+      const [p, t] = findTile(d.id), [p2, t2] = findTile(d.over.dataset.tile);
+      if (p && p2) {
+        const from = p.tiles.indexOf(t); p.tiles.splice(from, 1);
+        let to = p2.tiles.indexOf(t2); if (p === p2 && from <= to) to++;
+        p2.tiles.splice(to, 0, t); saveSettings(); renderTiles();
+      }
+    }
+  };
+  root.addEventListener('pointerup', end);
+  root.addEventListener('pointercancel', () => { if (D) { D.el.classList.remove('drag'); D.el.style.transform = ''; D.over?.classList.remove('over'); } D = null; });
+  root.addEventListener('click', e => {
+    const del = e.target.closest('[data-del]'), sz = e.target.closest('[data-size]'), add = e.target.closest('[data-add]');
+    if (del) { const [p, t] = findTile(del.dataset.del); if (p && confirm(`Kachel „${tileName(t)}“ löschen?`)) { p.tiles.splice(p.tiles.indexOf(t), 1); saveSettings(); renderTiles(); } }
+    if (sz) { const [, t] = findTile(sz.dataset.size); if (t) { t.size = t.size === 'w' ? 's' : 'w'; saveSettings(); renderTiles(); } }
+    if (add) addTile(+add.dataset.add);
+  });
+  root.addEventListener('scroll', () => {
+    const i = Math.round(root.scrollLeft / Math.max(1, root.clientWidth));
+    if (i !== tIdx && i >= 0 && i < TP().length) { tIdx = i; $('#tilesTitle').textContent = TP()[i].name; $$('#tDots button').forEach((b, k) => b.classList.toggle('on', k === i)); if (tEdit) renderTiles(); }
+  }, { passive: true });
+  $('#tDots').addEventListener('click', e => { const b = e.target.closest('[data-dot]'); if (b) { tIdx = +b.dataset.dot; root.scrollTo({ left: tIdx * root.clientWidth, behavior: 'smooth' }); } });
+  $('#tilesEdit').innerHTML = ic('pencil');
+  $('#tilesEdit').onclick = () => { tEdit = !tEdit; renderTiles(); };
+})();
+
+function addTile(pi) {
+  openSheet(shead('tiles', 'Kachel hinzufügen', 'Was soll die Kachel zeigen?') + `<div class="card">${TILE_TYPES.map(([k, n]) =>
+    `<div class="row" data-nt="${k}"><div class="ricon">${ic(CAT[k] ? CAT[k].icon : TILE_IC[k])}</div><div class="rtxt"><b>${n}</b></div><span class="chev">${ic('plus')}</span></div>`).join('')}</div>`,
+  r => r.querySelectorAll('[data-nt]').forEach(row => row.onclick = () => {
+    const k = row.dataset.nt, t = { id: 't' + Date.now().toString(36), type: k, size: ['weather', 'transit', 'energy', 'clock'].includes(k) ? 'w' : 's' };
+    if (k === 'quick') t.q = S.quick[0]?.id;
+    TP()[pi].tiles.push(t); saveSettings(); renderTiles();
+    if (k === 'transit' || k === 'quick') openTileConfig(t); else closeSheet();
+  }));
+}
+function openTileConfig(t) {
+  let h = shead(CAT[t.type] ? CAT[t.type].icon : TILE_IC[t.type], tileName(t), 'Kachel einstellen') + `<div class="card">
+    <div class="field"><label>Titel</label><input type="text" id="tcTitle" placeholder="automatisch" value="${esc(t.title || '')}"></div>
+    <div class="field"><label>Größe</label><select id="tcSize">${opt([['s', 'Klein'], ['w', 'Breit']], t.size || 's')}</select></div>
+    ${CAT[t.type] ? `<div class="field"><label>Raum</label><select id="tcRoom">${opt([['', 'Alle Räume'], ...FLOOR.rooms.map(r => [r.id, r.name])], t.room || '')}</select></div>` : ''}
+    ${t.type === 'quick' ? `<div class="field"><label>Schnellaktion</label><select id="tcQ">${opt(S.quick.map(q => [q.id, q.name]), t.q || '')}</select></div>` : ''}
+  </div>`;
+  if (t.type === 'transit') h += `<div class="sectiontitle">Haltestelle</div><div class="card">
+      <div class="field col"><label>${t.stop ? 'Aktuell: <b>' + esc(t.stop.name) + '</b>' : 'Noch keine gewählt'}</label><input type="text" id="tcSearch" placeholder="Haltestelle suchen, z. B. Alexanderplatz"></div>
+      <div id="tcResults"></div></div>
+    <div class="sectiontitle">Filter</div><div class="card">
+      <div class="field"><label>Linien</label><input type="text" id="tcLines" placeholder="alle, z. B. U7, M41" value="${esc(t.lines || '')}"></div>
+      <div class="field"><label>Richtung enthält</label><input type="text" id="tcDir" placeholder="alle" value="${esc(t.dir || '')}"></div>
+      <div class="field"><label>Abfahrten in der Kachel</label><select id="tcCount">${opt([['', 'automatisch'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']], String(t.count || ''))}</select></div>
+      <div class="field"><label>Fußweg (Min.)</label><input type="number" id="tcWalk" min="0" max="60" value="${t.walk || ''}" placeholder="0"></div>
+      <div class="note">Mit Fußweg werden Abfahrten, die du nicht mehr schaffst, ausgegraut.</div></div>`;
+  if (t.type === 'weather') h += `<div class="note" style="border:0;padding:0 4px">Standort kommt aus Verwaltung → Standort (${esc(S.ortName)}).</div>`;
+  h += `<button class="btn danger" id="tcDel" style="width:100%;margin-top:12px">${ic('trash')} Kachel löschen</button>`;
+  openSheet(h, r => {
+    const sv = () => { saveSettings(); renderTiles(); };
+    $('#tcTitle', r).onchange = e => { t.title = e.target.value.trim() || undefined; sv(); };
+    $('#tcSize', r).onchange = e => { t.size = e.target.value; sv(); };
+    const rm = $('#tcRoom', r); if (rm) rm.onchange = e => { t.room = e.target.value || undefined; sv(); };
+    const q = $('#tcQ', r); if (q) q.onchange = e => { t.q = e.target.value; sv(); };
+    $('#tcDel', r).onclick = () => { const [p] = findTile(t.id); if (p && confirm('Kachel löschen?')) { p.tiles.splice(p.tiles.indexOf(t), 1); sv(); closeSheet(); } };
+    if (t.type === 'transit') {
+      let timer;
+      $('#tcSearch', r).oninput = e => {
+        clearTimeout(timer); const qv = e.target.value.trim(); const box = $('#tcResults', r);
+        if (qv.length < 3) { box.innerHTML = ''; return; }
+        timer = setTimeout(() => {
+          box.innerHTML = '<div class="note">Suche …</div>';
+          fetch(`${TR_API}/locations?query=${encodeURIComponent(qv)}&results=8&stops=true&addresses=false&poi=false`)
+            .then(x => { if (!x.ok) throw 0; return x.json(); })
+            .then(list => {
+              const st = list.filter(s => s.type === 'stop' || s.type === 'station');
+              box.innerHTML = st.length ? st.map(s => `<div class="row" data-stop="${esc(s.id)}" data-name="${esc(s.name)}"><div class="ricon">${ic('transit')}</div><div class="rtxt"><b>${esc(s.name)}</b></div><span class="chev">${ic('chev')}</span></div>`).join('') : '<div class="note">Nichts gefunden</div>';
+              box.querySelectorAll('[data-stop]').forEach(row => row.onclick = () => {
+                t.stop = { id: row.dataset.stop, name: row.dataset.name }; delete DEP[t.stop.id]; sv(); toast('Haltestelle: ' + t.stop.name); openTileConfig(t);
+              });
+            })
+            .catch(() => { box.innerHTML = '<div class="note">Fahrplan-Dienst nicht erreichbar. Später erneut versuchen.</div>'; });
+        }, 450);
+      };
+      $('#tcLines', r).onchange = e => { t.lines = e.target.value.trim(); sv(); };
+      $('#tcDir', r).onchange = e => { t.dir = e.target.value.trim(); sv(); };
+      $('#tcCount', r).onchange = e => { t.count = +e.target.value || undefined; sv(); };
+      $('#tcWalk', r).onchange = e => { t.walk = clamp(+e.target.value || 0, 0, 60) || undefined; sv(); };
+    }
+  });
+}
+
+/* ---------- Übersichten ---------- */
+function openCategory(cat, room, title) {
+  const C = CAT[cat];
+  const ds = () => catDevs(cat, room);
+  const btns = cat === 'light' ? [['allOn', 'Alle an'], ['allOff', 'Alle aus']] : cat === 'plug' ? [['allOn', 'Alle an'], ['allOff', 'Alle aus']]
+    : cat === 'speaker' ? [['allPause', 'Alle pausieren']] : cat === 'cover' ? [['allUp', 'Alle auf'], ['allDown', 'Alle zu']] : [];
+  const rooms = FLOOR.rooms.filter(r => ds().some(d => d.room === r.id));
+  let h = shead(C.icon, title || C.name, '') + (btns.length ? `<div class="btnrow" style="margin-bottom:12px">${btns.map(([k, n]) => `<button class="btn" data-all="${k}">${n}</button>`).join('')}</div>` : '');
+  h += rooms.map(r => `<div class="card"><h3>${esc(r.name)}</h3>${ds().filter(d => d.room === r.id).map(devRow).join('')}</div>`).join('') || '<div class="sub">Keine Geräte.</div>';
+  openSheet(h, r => r.querySelectorAll('[data-all]').forEach(b => b.onclick = () => {
+    for (const d of ds()) {
+      if (b.dataset.all === 'allOn' && 'on' in d.st) setDev(d.id, { on: true }, true);
+      if (b.dataset.all === 'allOff' && 'on' in d.st) setDev(d.id, { on: false }, true);
+      if (b.dataset.all === 'allPause') setDev(d.id, { playing: false }, true);
+      if (b.dataset.all === 'allUp') setDev(d.id, { pos: 100 }, true);
+      if (b.dataset.all === 'allDown') setDev(d.id, { pos: 0 }, true);
+    }
+    log('switch', C.icon, `${title || C.name}: ${b.textContent}`);
+  }), () => {
+    const el = $('#sheetBody'); updateValues(el);
+    const s = catSummary(cat, room); const sp = el.querySelector('.shead .t span'); if (sp) sp.textContent = `${s.v} ${s.s}`;
+  });
+}
+function openWeather() {
+  const draw = () => {
+    const j = weather(), el = $('#wxBody'); if (!el) return;
+    if (!j) { el.innerHTML = `<div class="sub">${WX.err ? esc(WX.err) : 'Lädt …'}</div>`; return; }
+    const c = j.current, d = j.daily;
+    const html = `<div class="ctl wxnow"><div class="wxbig">${ic(wIcon(c.weather_code, c.is_day))}<b>${Math.round(c.temperature_2m)}°</b></div>
+      <div><b>${esc(WMO[c.weather_code] || '')}</b><div class="sub">Gefühlt ${Math.round(c.apparent_temperature)}° · Wind ${Math.round(c.wind_speed_10m)} km/h · Niederschlag ${fmt1(c.precipitation)} mm</div></div></div>
+      <div class="sectiontitle">Nächste Stunden</div><div class="ctl wxhours">${wxHours(j, 13).map(x => `<span><small>${String(x.t.getHours()).padStart(2, '0')}:00</small>${ic(wIcon(x.c, x.day))}<b>${Math.round(x.temp)}°</b><small>${x.p ?? 0} %</small></span>`).join('')}</div>
+      <div class="sectiontitle">Nächste Tage</div><div class="card">${d.time.slice(0, 6).map((t, i) => `<div class="row"><div class="ricon">${ic(wIcon(d.weather_code[i]))}</div>
+        <div class="rtxt"><b>${i === 0 ? 'Heute' : new Date(t).toLocaleDateString('de-DE', { weekday: 'long' })}</b><span>${esc(WMO[d.weather_code[i]] || '')} · Regen ${d.precipitation_probability_max[i] ?? 0} %</span></div>
+        <b>${Math.round(d.temperature_2m_min[i])}° / ${Math.round(d.temperature_2m_max[i])}°</b></div>`).join('')}</div>
+      <div class="sub" style="text-align:center">Daten: Open-Meteo · ${esc(S.ortName)}</div>`;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; }
+  };
+  openSheet(shead('cloudsun', 'Wetter', S.ortName) + '<div id="wxBody"></div>', null, draw);
+}
+function openTransit(t) {
+  const draw = () => {
+    const el = $('#trBody'); if (!el) return;
+    const c = departures(t.stop.id);
+    const html = c.list ? (depFiltered(t, c.list).slice(0, 25).map(d => depRow(d, t.walk)).join('') || '<div class="sub">Keine Abfahrten in den nächsten 90 Minuten.</div>') : `<div class="sub">${c.err ? esc(c.err) : 'Lädt …'}</div>`;
+    const full = `<div class="deps big">${html}</div><div class="sub" style="text-align:center;margin-top:10px">${c.t ? 'Stand ' + hhmm(new Date(c.t)) + ' · ' : ''}aktualisiert alle 30 s · BVG/VBB</div>`;
+    if (el._h !== full) { el.innerHTML = full; el._h = full; }
+  };
+  openSheet(shead('transit', t.title || t.stop.name, [t.lines, t.dir].filter(Boolean).join(' · ') || 'Alle Linien') + '<div id="trBody"></div><button class="btn" id="trCfg" style="width:100%;margin-top:12px">Einstellen</button>',
+    r => $('#trCfg', r).onclick = () => openTileConfig(t), draw);
+}
 
 /* ---------------- Start ---------------- */
 function seedLog() {
