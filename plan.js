@@ -26,7 +26,7 @@ const DEFAULTS = {
     { id: 'q_kino', name: 'Kino', icon: 'film', acts: {
       c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play' } },
   ],
-  // Kachel-Seiten (Tab „Kacheln“). Typen: light, speaker, plug, cover, heat, sensor, energy, weather, transit, quick, clock
+  // Kachel-Seiten (Tab „Kacheln“). Typen: light, speaker, plug, cover, heat, sensor, energy, weather, transit, quick, clock, calendar
   // size: 's' = klein, 'w' = breit · room: optionaler Raumfilter · q: Schnellaktion · stop: Haltestelle (in der App wählen)
   tiles: { pages: [{ id: 'p1', name: 'Start', tiles: [
     { id: 't1', type: 'clock', size: 'w' }, { id: 't2', type: 'weather', size: 'w' },
@@ -35,6 +35,7 @@ const DEFAULTS = {
     { id: 't7', type: 'heat', size: 's' }, { id: 't8', type: 'sensor', size: 's' },
     { id: 't9', type: 'energy', size: 'w' }, { id: 't10', type: 'transit', size: 'w' },
     { id: 't11', type: 'quick', size: 's', q: 'q_morgen' }, { id: 't12', type: 'quick', size: 's', q: 'q_abend' },
+    { id: 't13', type: 'calendar', size: 'w' },
   ] }] },
 };
 /* ========================== ENDE HIER ANPASSEN ========================== */

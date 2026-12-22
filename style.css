@@ -620,3 +620,85 @@ h1,h2,.card h3,.sectiontitle,.shead .t b,.tile b,.stat b,.lock h2{font-family:va
 .th-cyber .kt-add{border-color:rgba(252,238,10,.35);color:var(--accent);clip-path:none}
 .th-cyber .tdots button{border-radius:0;transform:rotate(45deg)}.th-cyber .tdots button.on{background:var(--accent)}
 .th-cyber .tpagebar input{border-radius:0;background:var(--surface);color:var(--cyan)}
+
+/* =====================================================================
+   v0.5.1 – Verbindungen, Kalender, Raum-Hinweis
+   ===================================================================== */
+.jr{display:flex;flex-direction:column;gap:3px;min-width:0}
+.jr1{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px}
+.jr1 b{font-variant-numeric:tabular-nums;white-space:nowrap}.jr1 em{font-style:normal;color:var(--warn);font-size:12px;margin-left:3px}
+.jr1 span{color:var(--muted);font-size:12.5px;font-weight:600;white-space:nowrap}
+.jr2{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden}
+.jr2 .ln{flex:none;min-width:30px;padding:1px 5px;border-radius:5px;color:#fff;font-weight:700;font-size:11.5px;text-align:center}
+.jr2 i{font-style:normal;color:var(--muted);font-size:12px}
+.jr2 span{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+.jr.late{opacity:.38}.jr.cxl b{text-decoration:line-through;color:var(--warn)}
+.deps.big .jr{padding:10px 12px;background:var(--surface2);border-radius:12px;cursor:pointer}
+.kt.s .jr2 span{display:none}
+.legs{margin:-2px 0 4px;padding:6px 12px 10px;background:color-mix(in srgb,var(--surface2) 60%,transparent);border-radius:0 0 12px 12px}
+.lg{display:flex;gap:10px;align-items:flex-start;padding:7px 0;font-size:13.5px}
+.lg .ln{flex:none;min-width:36px;padding:2px 6px;border-radius:5px;color:#fff;font-weight:700;font-size:12px;text-align:center;margin-top:1px}
+.lg em{font-style:normal;color:var(--warn);font-size:12px;margin:0 3px}
+.lg.walk{color:var(--muted);align-items:center}.lg.walk svg.ic{width:18px;height:18px;margin:0 9px}
+.lgx{font-size:12px;color:var(--accent);font-weight:600;padding:2px 0 2px 46px}
+/* Kalender-Kachel */
+.kt-cal{display:flex;align-items:center;gap:8px;margin-top:4px}
+.kt-cal b{font-family:var(--fh);font-size:34px;line-height:1;color:var(--accent)}
+.kt-cal span{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;line-height:1.2}
+.kt-calw{display:flex;gap:14px;align-items:center;margin-top:auto}
+.kt-evs{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.kt-ev{display:flex;gap:6px;align-items:center;font-size:13px;min-width:0;margin-top:2px}
+.kt-ev b{flex:none;font-weight:700;color:var(--accent);font-size:12.5px}
+.kt-ev span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kt-ev svg.ic{width:13px;height:13px;flex:none;color:var(--muted)}
+.kt.s .kt-ev{margin-top:auto}
+/* Kalender-Fenster */
+.calnav{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.calnav b{flex:1;text-align:center;font-family:var(--fh);font-size:17px}
+.calnav button:not(.btn){width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface2)}
+.calnav .btn{flex:none;padding:8px 12px}
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:14px;touch-action:pan-y}
+.calgrid .wd{text-align:center;font-size:11.5px;font-weight:700;color:var(--muted);padding:2px 0}
+.cd{aspect-ratio:1/1.05;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:var(--surface2)}
+.cd b{font-size:15px;font-weight:600}
+.cd span{display:flex;gap:2px;height:5px}
+.cd i{width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.cd i.l{background:var(--ok)}.cd i.m{background:var(--muted)}
+.cd.t b{color:var(--accent);font-weight:800}
+.cd.s{background:var(--accent);color:#fff}.cd.s i{background:#fff}
+.caldayh{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 2px 8px}
+.caldayh .btn{flex:none;padding:8px 12px;display:flex;align-items:center;gap:4px}
+.caldayh .btn svg.ic{width:16px;height:16px}
+.calyear{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.cym{background:var(--surface2);border-radius:10px;padding:8px 6px;text-align:left}
+.cym b{font-size:12.5px;display:block;margin:0 2px 4px}
+.cyg{display:grid;grid-template-columns:repeat(7,1fr);gap:1px}
+.cyg i{font-style:normal;font-size:8.5px;text-align:center;color:var(--muted);border-radius:3px;line-height:1.45}
+.cyg i.e{background:color-mix(in srgb,var(--accent) 30%,transparent);color:var(--text)}
+.cyg i.t{background:var(--accent);color:#fff}
+.trdev{border-top:1px solid var(--line)}
+.trdev summary{padding:12px 16px;font-weight:600;cursor:pointer}
+.trdev .sectiontitle{margin:10px 16px 4px}
+input[type=date],input[type=time]{background:transparent;border:0;color:var(--muted);text-align:right;font-size:16px}
+/* Raum-Hinweis */
+.draghint{position:absolute;left:0;top:0;pointer-events:none;z-index:4;display:none;padding:5px 9px;border-radius:9px;background:var(--text);color:var(--bg);font-size:12px;font-weight:700;white-space:nowrap}
+.draghint.diff{background:var(--warn);color:#fff}
+.roombanner{bottom:110px;background:var(--surface);color:var(--text);box-shadow:var(--shadow),0 0 0 1px var(--line);flex-direction:column;align-items:stretch}
+.roombanner .bb{display:flex;gap:8px}
+.roombanner .bb button{flex:1;background:var(--surface2);color:var(--text);padding:9px}
+.roombanner .bb button:first-child{background:var(--accent);color:#fff}
+.roomhint{background:color-mix(in srgb,var(--warn) 10%,transparent)}
+/* Designs */
+.th-steam .cd,.th-steam .cym{border-radius:6px;box-shadow:inset 0 0 0 1px var(--line)}
+.th-steam .cd.s{background:linear-gradient(180deg,#e0784a,#a33d22)}
+.th-steam .kt-cal b,.th-steam .kt-ev b{color:var(--copper)}
+.th-cyber .cd,.th-cyber .cym,.th-cyber .calnav button:not(.btn),.th-cyber .deps.big .jr,.th-cyber .legs,.th-cyber .draghint{border-radius:0}
+.th-cyber .cd.s{background:var(--accent);color:#000}.th-cyber .cd.s i{background:#000}
+.th-cyber .cd.t b{color:var(--accent)}
+.th-cyber .kt-cal b{color:var(--cyan);text-shadow:0 0 10px rgba(2,215,242,.5)}
+.th-cyber .kt-ev b{color:var(--accent)}
+.th-cyber .jr2 .ln,.th-cyber .lg .ln{border-radius:0}
+.th-cyber .roombanner{clip-path:var(--cut);background:var(--surface);color:var(--text)}
+.th-cyber .roombanner .bb button:first-child{background:var(--accent);color:#000}
+
+.cd.s b,.cd.s.t b{color:#fff}.th-cyber .cd.s b{color:#000}

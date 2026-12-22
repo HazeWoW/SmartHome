@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.5';
+const VERSION = '0.5.1';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -43,6 +43,7 @@ const IC = {
   door: '<path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18"/><path d="M15 12v.01"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
+  chevL: '<path d="M15 6l-6 6 6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   contact: '<rect x="4" y="3" width="10" height="18" rx="1.5"/><path d="M11 12v.01M18 7v10M21 5v14"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
@@ -70,6 +71,9 @@ const IC = {
   wind: '<path d="M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h6"/>',
   transit: '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10.5h14M8 21l1.5-4M16 21l-1.5-4"/><circle cx="8.5" cy="13.8" r=".9"/><circle cx="15.5" cy="13.8" r=".9"/>',
   tiles: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  walk: '<circle cx="13" cy="4" r="1.8"/><path d="M10 21l2-6-2-3 1-4 3 2 3 1M8.5 13.5L7 17"/>',
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
@@ -304,6 +308,7 @@ function simTick() {
   }
   sim.cons = consumption();
   sim.grid = sim.cons - (sol ? sol.st.out : 0);
+  if (typeof checkEvents === 'function') checkEvents();
   updateScene();
   refresh();
 }
@@ -513,7 +518,7 @@ function tube(pts, col, a) {
 /* Licht */
 function lightsOn() {
   return DEV.filter(d => (d.type === 'light' || d.type === 'switch') && d.st.on && !d.hidden).map(d => ({
-    x: d.x, y: d.y, zone: ROOMS[d.room]?.zone, r: d.radius || 2.5,
+    x: d.x, y: d.y, zone: zoneAt(d.x, d.y) || ROOMS[d.room]?.zone, r: d.radius || 2.5,
     bri: d.type === 'light' ? d.st.bri / 100 : 0.9, c: T.lamp(hex(d.type === 'light' ? d.st.color : '#fff0d8')) }));
 }
 function lightAt(x, y, zone, L) {
@@ -871,7 +876,7 @@ wrap.addEventListener('pointermove', e => {
       const d = BY[G.drag.id];
       const [x, y] = toWorld(e.clientX - rect.left - G.drag.dx, e.clientY - rect.top - G.drag.dy, badgeZ(d));
       const rm = roomAt(x, y);
-      if (rm) { d.x = x; d.y = y; d.room = rm.id; G.drag.ok = true; }
+      if (rm) { d.x = x; d.y = y; G.drag.ok = true; G.drag.pos = rm.id; showDragHint(d, rm); }
       dirty = true;
     } else { view.ox = G.ox + dx; view.oy = G.oy + dy; dirty = true; }
   } else if (ptrs.size === 2 && G.pinch) {
@@ -892,14 +897,36 @@ function endPtr(e) {
     clearTimeout(G.timer);
     if (G.drag && G.moved && G.drag.ok) {
       const d = BY[G.drag.id];
-      S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +d.x.toFixed(2), y: +d.y.toFixed(2), room: d.room });
-      saveSettings(); refresh();
+      S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +d.x.toFixed(2), y: +d.y.toFixed(2) });
+      saveSettings(); hideDragHint(); refresh(); roomHint(d);
     } else if (!G.moved && !G.long && Date.now() - G.t < 480) onTap(G);
     G = null;
   } else if (ptrs.size === 1) {
     const p = [...ptrs.values()][0];
     G.pinch = null; G.drag = null; G.sx = p.x; G.sy = p.y; G.ox = view.ox; G.oy = view.oy;
   }
+}
+/* Raum-Hinweis beim Verschieben (Zuordnung bleibt, bis du sie übernimmst) */
+const posRoom = d => roomAt(d.x, d.y);
+function showDragHint(d, rm) {
+  let el = $('#dragHint'); if (!el) { el = document.createElement('div'); el.id = 'dragHint'; el.className = 'draghint'; overlay.appendChild(el); }
+  const [x, y] = proj(d.x, d.y, badgeZ(d));
+  el.textContent = rm.id === d.room ? rm.name : `liegt in ${rm.name} · zugeordnet: ${roomName(d.room)}`;
+  el.classList.toggle('diff', rm.id !== d.room);
+  el.style.transform = `translate(${x}px,${y - 46}px) translate(-50%,-100%)`; el.style.display = 'block';
+}
+function hideDragHint() { const el = $('#dragHint'); if (el) el.style.display = 'none'; }
+function roomHint(d) {
+  const rm = posRoom(d), b = $('#roomBanner');
+  if (!rm || rm.id === d.room) { b.classList.add('hidden'); return; }
+  b.classList.remove('hidden');
+  b.innerHTML = `<span>„${esc(d.name)}“ liegt jetzt in <b>${esc(rm.name)}</b>, zugeordnet ist <b>${esc(roomName(d.room))}</b>.</span><div class="bb"><button id="rbYes">Raum übernehmen</button><button id="rbNo">Beibehalten</button></div>`;
+  $('#rbYes').onclick = () => { assignRoom(d, rm.id); b.classList.add('hidden'); };
+  $('#rbNo').onclick = () => b.classList.add('hidden');
+}
+function assignRoom(d, rid) {
+  d.room = rid; S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { room: rid }); saveSettings();
+  toast(`${d.name} → ${roomName(rid)}`); refresh(); if (curTab === 'v-admin') renderAdmin();
 }
 function resetGestures() { if (G) clearTimeout(G.timer); G = null; ptrs.clear(); }
 window.addEventListener('pointerup', e => { if (ptrs.has(e.pointerId)) endPtr(e); }, true);
@@ -926,9 +953,9 @@ function onTap(g) {
       const [x, y] = toWorld(g.sx - rect.left, g.sy - rect.top);
       const rm = roomAt(x, y);
       if (!rm) { toast('Bitte innerhalb der Wohnung tippen'); return; }
-      S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +x.toFixed(2), y: +y.toFixed(2), room: rm.id });
-      d.x = x; d.y = y; d.room = rm.id; saveSettings();
-      toast(`${d.name} → ${rm.name}`); placing = null; editBanner(); refresh();
+      S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +x.toFixed(2), y: +y.toFixed(2) });
+      d.x = x; d.y = y; saveSettings();
+      placing = null; editBanner(); refresh(); roomHint(d);
     }
     return;
   }
@@ -968,7 +995,7 @@ function startEdit(selId) {
 function stopEdit() {
   editMode = false; placing = null;
   $('#editBtn').classList.remove('active'); overlay.classList.remove('editing');
-  $('#placeBanner').classList.add('hidden'); refresh();
+  $('#placeBanner').classList.add('hidden'); $('#roomBanner').classList.add('hidden'); hideDragHint(); refresh();
 }
 function editBanner() {
   const b = $('#placeBanner'); b.classList.remove('hidden');
@@ -1486,6 +1513,7 @@ function editDevice(id) {
     <div class="card">
       <div class="field"><label>Name</label><input type="text" id="dName" value="${esc(d.name)}"></div>
       <div class="field"><label>Raum</label><select id="dRoom">${opt(FLOOR.rooms.map(r => [r.id, r.name]), d.room)}</select></div>
+      ${posRoom(d) && posRoom(d).id !== d.room ? `<div class="field roomhint"><label>Liegt im Grundriss in <b>${esc(posRoom(d).name)}</b></label><button class="btn primary" id="dHintYes" data-r="${posRoom(d).id}" style="flex:none;padding:8px 12px">Übernehmen</button></div>` : ''}
       <div class="field"><label>Marke</label><select id="dBrand">${opt(BRANDS.map(b => [b, b]), BRANDS.includes(d.brand) ? d.brand : 'Sonstige')}</select></div>
       ${isLight ? `<div class="field"><label>Farbig (sonst nur Weißtöne)</label><label class="tog"><input type="checkbox" id="dColor" ${d.color ? 'checked' : ''}><span></span></label></div>` : ''}
       ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
@@ -1495,10 +1523,8 @@ function editDevice(id) {
   openSheet(h, r => {
     const o = () => (S.devices[id] = S.devices[id] || {});
     $('#dName', r).onchange = e => { d.name = o().name = e.target.value.trim() || d.name; saveSettings(); rebuild(); };
-    $('#dRoom', r).onchange = e => {
-      const [x, y] = roomCenter(e.target.value);
-      Object.assign(o(), { room: e.target.value, x: +x.toFixed(2), y: +y.toFixed(2) }); saveSettings(); rebuild();
-    };
+    $('#dRoom', r).onchange = e => { o().room = e.target.value; saveSettings(); rebuild(); editDevice(id); };
+    const hr = $('#dHintYes', r); if (hr) hr.onclick = () => { assignRoom(BY[id], hr.dataset.r); editDevice(id); };
     $('#dBrand', r).onchange = e => { o().brand = e.target.value; saveSettings(); rebuild(); };
     const c = $('#dColor', r); if (c) c.onchange = e => { o().color = e.target.checked; saveSettings(); rebuild(); };
     const w = $('#dWin', r); if (w) w.onchange = e => { o().window = e.target.value || null; saveSettings(); rebuild(); };
@@ -1813,8 +1839,9 @@ const CAT = {
 };
 const TILE_TYPES = [
   ['light', 'Licht'], ['speaker', 'Lautsprecher'], ['plug', 'Steckdosen'], ['cover', 'Rollos'], ['heat', 'Heizung'], ['sensor', 'Sensoren'],
-  ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum']];
-const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock' };
+  ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum'], ['calendar', 'Kalender']];
+const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar' };
+const short = n => String(n || '').replace(/^(S\+U|S|U)\s+/, '').replace(/\s*\(Berlin\)$/, '');
 const tileName = t => t.title || (CAT[t.type] ? CAT[t.type].name + (t.room ? ' · ' + roomName(t.room) : '') : (TILE_TYPES.find(x => x[0] === t.type) || [, ''])[1]);
 const catDevs = (cat, room) => DEV.filter(d => CAT[cat].types.includes(d.type) && !d.hidden && (!room || d.room === room));
 const rel = d => { if (!d) return '–'; const m = Math.round((now() - d) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} Min.` : hhmm(d); };
@@ -1861,16 +1888,33 @@ function wxHours(j, n) {
 
 /* ---------- Fahrplan (BVG/VBB transport.rest) ---------- */
 const TR_API = 'https://v6.bvg.transport.rest';
-const DEP = {}; // stopId -> {list, t, err, busy}
+const DEP = {}, JRN = {};
 const PROD_COL = { subway: '#115d91', suburban: '#008d4f', tram: '#be1414', bus: '#a5027d', regional: '#e30613', express: '#e30613', ferry: '#0080ba' };
-function departures(stopId) {
-  const c = DEP[stopId] || (DEP[stopId] = { list: null, t: 0, err: null, busy: false });
+const PRODS = [['subway', 'U-Bahn'], ['suburban', 'S-Bahn'], ['tram', 'Tram'], ['bus', 'Bus'], ['regional', 'Regionalzug'], ['express', 'Fernverkehr'], ['ferry', 'Fähre']];
+const prodQ = t => PRODS.filter(([k]) => t.excl && t.excl[k]).map(([k]) => `&${k}=false`).join('');
+const listN = t => t.listCount || 5;
+function departures(t) {
+  const key = t.stop.id + prodQ(t);
+  const c = DEP[key] || (DEP[key] = { list: null, t: 0, err: null, busy: false });
   if (!c.busy && Date.now() - c.t > 30000) {
     c.busy = true;
-    fetch(`${TR_API}/stops/${encodeURIComponent(stopId)}/departures?duration=90&results=40`)
+    fetch(`${TR_API}/stops/${encodeURIComponent(t.stop.id)}/departures?duration=90&results=${Math.max(15, listN(t) * 3)}${prodQ(t)}`)
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(j => { c.list = Array.isArray(j) ? j : (j.departures || []); c.err = null; c.t = Date.now(); })
       .catch(() => { c.err = 'Fahrplan nicht erreichbar'; c.t = Date.now() - 15000; })
+      .finally(() => { c.busy = false; refresh(); });
+  }
+  return c;
+}
+function journeys(t) {
+  const key = t.stop.id + '>' + t.to.id + prodQ(t) + '#' + listN(t);
+  const c = JRN[key] || (JRN[key] = { list: null, t: 0, err: null, busy: false });
+  if (!c.busy && Date.now() - c.t > 60000) {
+    c.busy = true;
+    fetch(`${TR_API}/journeys?from=${encodeURIComponent(t.stop.id)}&to=${encodeURIComponent(t.to.id)}&results=${listN(t)}&stopovers=false&remarks=false&language=de${prodQ(t)}`)
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(j => { c.list = j.journeys || []; c.err = null; c.t = Date.now(); })
+      .catch(() => { c.err = 'Verbindungen nicht erreichbar'; c.t = Date.now() - 30000; })
       .finally(() => { c.busy = false; refresh(); });
   }
   return c;
@@ -1888,10 +1932,36 @@ function depFiltered(t, list) {
     return { line: d.line?.name || '?', prod: d.line?.product, dir: d.direction || '', min, delay: d.delay != null ? Math.round(d.delay / 60) : null, cancel: !!d.cancelled, when, plat: d.platform };
   }).filter(d => d.min >= -1).sort((a, b) => a.when - b.when);
 }
+const lnBadge = (name, prod) => `<span class="ln" style="background:${PROD_COL[prod] || '#555'}">${esc(name)}</span>`;
 function depRow(d, walk) {
   const late = walk && d.min < walk;
-  return `<div class="dep ${late ? 'late' : ''} ${d.cancel ? 'cxl' : ''}"><span class="ln" style="background:${PROD_COL[d.prod] || '#555'}">${esc(d.line)}</span>
+  return `<div class="dep ${late ? 'late' : ''} ${d.cancel ? 'cxl' : ''}">${lnBadge(d.line, d.prod)}
     <span class="dd">${esc(d.dir)}</span><span class="dm">${d.cancel ? 'fällt aus' : d.min <= 0 ? 'jetzt' : d.min + ' Min'}${d.delay ? `<em>+${d.delay}</em>` : ''}</span></div>`;
+}
+function jrnInfo(j) {
+  const legs = j.legs || [], first = legs[0], last = legs[legs.length - 1];
+  const dep = new Date(first.departure || first.plannedDeparture), arr = new Date(last.arrival || last.plannedArrival);
+  const rides = legs.filter(l => !l.walking && l.line);
+  const fr = rides[0] || first;
+  return { dep, arr, dur: Math.round((arr - dep) / 60000), min: Math.round((dep - Date.now()) / 60000), rides, transfers: Math.max(0, rides.length - 1),
+    delay: fr.departureDelay ? Math.round(fr.departureDelay / 60) : 0, cancel: legs.some(l => l.cancelled), legs };
+}
+function jrnRow(j, walk, i) {
+  const x = jrnInfo(j), late = walk && x.min < walk;
+  return `<div class="jr ${late ? 'late' : ''} ${x.cancel ? 'cxl' : ''}" data-j="${i ?? ''}">
+    <div class="jr1"><b>${hhmm(x.dep)}${x.delay ? `<em>+${x.delay}</em>` : ''} → ${hhmm(x.arr)}</b><span>${x.cancel ? 'fällt aus' : x.min <= 0 ? 'jetzt' : 'in ' + x.min + ' Min'}</span></div>
+    <div class="jr2">${x.rides.map(l => lnBadge(l.line.name, l.line.product)).join('<i>›</i>')}<span>${x.dur} Min · ${x.transfers ? x.transfers + (x.transfers === 1 ? ' Umstieg' : ' Umstiege') : 'direkt'}</span></div></div>`;
+}
+function jrnLegs(j) {
+  const legs = j.legs || []; let h = '';
+  legs.forEach((l, i) => {
+    const dep = new Date(l.departure || l.plannedDeparture), arr = new Date(l.arrival || l.plannedArrival);
+    if (i > 0) { const prev = legs[i - 1], pa = new Date(prev.arrival || prev.plannedArrival), w = Math.round((dep - pa) / 60000); if (w > 0 && !l.walking) h += `<div class="lgx">Umstieg · ${w} Min</div>`; }
+    if (l.walking) { h += `<div class="lg walk">${ic('walk')}<span>Fußweg${l.distance ? ' · ' + l.distance + ' m' : ''} · ${Math.max(1, Math.round((arr - dep) / 60000))} Min</span></div>`; return; }
+    h += `<div class="lg">${lnBadge(l.line?.name || '?', l.line?.product)}<div><div><b>${hhmm(dep)}</b>${l.departureDelay ? `<em>+${Math.round(l.departureDelay / 60)}</em>` : ''} ${esc(l.origin?.name || '')}${l.departurePlatform ? ` · Gl. ${esc(l.departurePlatform)}` : ''}</div>
+      <div class="sub">Richtung ${esc(l.direction || '')}</div><div><b>${hhmm(arr)}</b>${l.arrivalDelay ? `<em>+${Math.round(l.arrivalDelay / 60)}</em>` : ''} ${esc(l.destination?.name || '')}${l.arrivalPlatform ? ` · Gl. ${esc(l.arrivalPlatform)}` : ''}</div></div></div>`;
+  });
+  return h;
 }
 
 /* ---------- Kachel-Inhalt ---------- */
@@ -1926,10 +1996,24 @@ function tileBody(t) {
       ${wide ? `<div class="kt-hours">${hrs}</div>` : `<div class="kt-x">${ic('wind')} ${Math.round(c.wind_speed_10m)} km/h</div>`}` };
   }
   if (t.type === 'transit') {
-    if (!t.stop) return { html: `<div class="kt-h">${ic('transit')}<span>Fahrplan</span></div><div class="kt-x">Haltestelle wählen – antippen</div>` };
-    const c = departures(t.stop.id), deps = depFiltered(t, c.list).slice(0, t.count || (wide ? 3 : 2));
-    return { html: `<div class="kt-h">${ic('transit')}<span>${esc(t.title || t.stop.name)}</span></div>
+    const route = t.mode === 'route';
+    if (!t.stop || (route && !t.to)) return { html: `<div class="kt-h">${ic('transit')}<span>Fahrplan</span></div><div class="kt-x">${route ? 'Start und Ziel wählen' : 'Haltestelle wählen'} – antippen</div>` };
+    const n = t.count || (wide ? 3 : 2);
+    const title = t.title || (route ? `${short(t.stop.name)} → ${short(t.to.name)}` : t.stop.name);
+    if (route) {
+      const c = journeys(t), js = (c.list || []).filter(j => jrnInfo(j).min >= -1).slice(0, n);
+      return { html: `<div class="kt-h">${ic('transit')}<span>${esc(title)}</span></div>
+        <div class="deps">${c.list ? (js.length ? js.map(j => jrnRow(j, t.walk)).join('') : '<div class="kt-x">Keine Verbindungen</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>` };
+    }
+    const c = departures(t), deps = depFiltered(t, c.list).slice(0, n);
+    return { html: `<div class="kt-h">${ic('transit')}<span>${esc(title)}</span></div>
       <div class="deps">${c.list ? (deps.length ? deps.map(d => depRow(d, t.walk)).join('') : '<div class="kt-x">Keine Abfahrten</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>` };
+  }
+  if (t.type === 'calendar') {
+    const n = now(), occ = nextOcc(wide ? 3 : 1, 30);
+    const dayHtml = `<div class="kt-cal"><b>${n.getDate()}</b><span>${n.toLocaleDateString('de-DE', { weekday: 'short' })}<br>${n.toLocaleDateString('de-DE', { month: 'short' })}</span></div>`;
+    const rows = occ.length ? occ.map(o => `<div class="kt-ev">${o.ev.onStart?.q || Object.keys(o.ev.onStart?.acts || {}).length || o.ev.onEnd?.q || Object.keys(o.ev.onEnd?.acts || {}).length ? ic('link') : ''}<b>${esc(occLabel(o))}</b><span>${esc(o.ev.title)}</span></div>`).join('') : '<div class="kt-x">Keine Termine</div>';
+    return { html: `<div class="kt-h">${ic('calendar')}<span>${esc(tileName(t))}</span></div>${wide ? `<div class="kt-calw">${dayHtml}<div class="kt-evs">${rows}</div></div>` : dayHtml + rows}` };
   }
   return { html: '' };
 }
@@ -1978,7 +2062,8 @@ function tileTap(t) {
   if (CAT[t.type]) return openCategory(t.type, t.room, tileName(t));
   if (t.type === 'energy') return showTab('v-energy');
   if (t.type === 'weather') return openWeather();
-  if (t.type === 'transit') return t.stop ? openTransit(t) : openTileConfig(t);
+  if (t.type === 'transit') return t.stop && (t.mode !== 'route' || t.to) ? openTransit(t) : openTileConfig(t);
+  if (t.type === 'calendar') return openCalendar();
   if (t.type === 'quick') { const q = S.quick.find(x => x.id === t.q); if (q) runQuick(q); else openTileConfig(t); }
 }
 const findTile = id => { for (const p of TP()) { const t = p.tiles.find(x => x.id === id); if (t) return [p, t]; } return [null, null]; };
@@ -2041,28 +2126,55 @@ function addTile(pi) {
   openSheet(shead('tiles', 'Kachel hinzufügen', 'Was soll die Kachel zeigen?') + `<div class="card">${TILE_TYPES.map(([k, n]) =>
     `<div class="row" data-nt="${k}"><div class="ricon">${ic(CAT[k] ? CAT[k].icon : TILE_IC[k])}</div><div class="rtxt"><b>${n}</b></div><span class="chev">${ic('plus')}</span></div>`).join('')}</div>`,
   r => r.querySelectorAll('[data-nt]').forEach(row => row.onclick = () => {
-    const k = row.dataset.nt, t = { id: 't' + Date.now().toString(36), type: k, size: ['weather', 'transit', 'energy', 'clock'].includes(k) ? 'w' : 's' };
+    const k = row.dataset.nt, t = { id: 't' + Date.now().toString(36), type: k, size: ['weather', 'transit', 'energy', 'clock', 'calendar'].includes(k) ? 'w' : 's' };
     if (k === 'quick') t.q = S.quick[0]?.id;
     TP()[pi].tiles.push(t); saveSettings(); renderTiles();
     if (k === 'transit' || k === 'quick') openTileConfig(t); else closeSheet();
   }));
 }
+function stopSearch(r, inp, box, onPick) {
+  let timer;
+  $(inp, r).oninput = e => {
+    clearTimeout(timer); const qv = e.target.value.trim(), el = $(box, r);
+    if (qv.length < 3) { el.innerHTML = ''; return; }
+    timer = setTimeout(() => {
+      el.innerHTML = '<div class="note">Suche …</div>';
+      fetch(`${TR_API}/locations?query=${encodeURIComponent(qv)}&results=8&stops=true&addresses=false&poi=false`)
+        .then(x => { if (!x.ok) throw 0; return x.json(); })
+        .then(list => {
+          const st = list.filter(s => s.type === 'stop' || s.type === 'station');
+          el.innerHTML = st.length ? st.map(s => `<div class="row" data-stop="${esc(s.id)}" data-name="${esc(s.name)}"><div class="ricon">${ic('transit')}</div><div class="rtxt"><b>${esc(s.name)}</b></div><span class="chev">${ic('chev')}</span></div>`).join('') : '<div class="note">Nichts gefunden</div>';
+          el.querySelectorAll('[data-stop]').forEach(row => row.onclick = () => onPick({ id: row.dataset.stop, name: row.dataset.name }));
+        })
+        .catch(() => { el.innerHTML = '<div class="note">Fahrplan-Dienst nicht erreichbar. Später erneut versuchen.</div>'; });
+    }, 450);
+  };
+}
 function openTileConfig(t) {
+  const route = t.mode === 'route';
   let h = shead(CAT[t.type] ? CAT[t.type].icon : TILE_IC[t.type], tileName(t), 'Kachel einstellen') + `<div class="card">
     <div class="field"><label>Titel</label><input type="text" id="tcTitle" placeholder="automatisch" value="${esc(t.title || '')}"></div>
     <div class="field"><label>Größe</label><select id="tcSize">${opt([['s', 'Klein'], ['w', 'Breit']], t.size || 's')}</select></div>
     ${CAT[t.type] ? `<div class="field"><label>Raum</label><select id="tcRoom">${opt([['', 'Alle Räume'], ...FLOOR.rooms.map(r => [r.id, r.name])], t.room || '')}</select></div>` : ''}
     ${t.type === 'quick' ? `<div class="field"><label>Schnellaktion</label><select id="tcQ">${opt(S.quick.map(q => [q.id, q.name]), t.q || '')}</select></div>` : ''}
+    ${t.type === 'transit' ? `<div class="field"><label>Art</label><select id="tcMode">${opt([['dep', 'Abfahrten'], ['route', 'Verbindung zum Ziel']], route ? 'route' : 'dep')}</select></div>` : ''}
   </div>`;
-  if (t.type === 'transit') h += `<div class="sectiontitle">Haltestelle</div><div class="card">
+  if (t.type === 'transit') {
+    h += `<div class="sectiontitle">${route ? 'Start' : 'Haltestelle'}</div><div class="card">
       <div class="field col"><label>${t.stop ? 'Aktuell: <b>' + esc(t.stop.name) + '</b>' : 'Noch keine gewählt'}</label><input type="text" id="tcSearch" placeholder="Haltestelle suchen, z. B. Alexanderplatz"></div>
-      <div id="tcResults"></div></div>
-    <div class="sectiontitle">Filter</div><div class="card">
-      <div class="field"><label>Linien</label><input type="text" id="tcLines" placeholder="alle, z. B. U7, M41" value="${esc(t.lines || '')}"></div>
-      <div class="field"><label>Richtung enthält</label><input type="text" id="tcDir" placeholder="alle" value="${esc(t.dir || '')}"></div>
-      <div class="field"><label>Abfahrten in der Kachel</label><select id="tcCount">${opt([['', 'automatisch'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']], String(t.count || ''))}</select></div>
+      <div id="tcResults"></div></div>`;
+    if (route) h += `<div class="sectiontitle">Ziel</div><div class="card">
+      <div class="field col"><label>${t.to ? 'Aktuell: <b>' + esc(t.to.name) + '</b>' : 'Noch keins gewählt'}</label><input type="text" id="tcSearch2" placeholder="Ziel suchen, z. B. Hauptbahnhof"></div>
+      <div id="tcResults2"></div></div>`;
+    h += `<div class="sectiontitle">Anzeige</div><div class="card">
+      ${route ? '' : `<div class="field"><label>Linien</label><input type="text" id="tcLines" placeholder="alle, z. B. U7, M41" value="${esc(t.lines || '')}"></div>
+      <div class="field"><label>Richtung enthält</label><input type="text" id="tcDir" placeholder="alle" value="${esc(t.dir || '')}"></div>`}
+      <div class="field"><label>${route ? 'Verbindungen' : 'Abfahrten'} in der Kachel</label><select id="tcCount">${opt([['', 'automatisch'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']], String(t.count || ''))}</select></div>
+      <div class="field"><label>${route ? 'Verbindungen' : 'Abfahrten'} in der Liste</label><select id="tcList">${opt([['3', '3'], ['5', '5'], ['10', '10'], ['15', '15'], ['20', '20']], String(listN(t)))}</select></div>
       <div class="field"><label>Fußweg (Min.)</label><input type="number" id="tcWalk" min="0" max="60" value="${t.walk || ''}" placeholder="0"></div>
-      <div class="note">Mit Fußweg werden Abfahrten, die du nicht mehr schaffst, ausgegraut.</div></div>`;
+      <div class="note">Mit Fußweg werden ${route ? 'Verbindungen' : 'Abfahrten'}, die du nicht mehr schaffst, ausgegraut.</div></div>
+    <div class="sectiontitle">Verkehrsmittel</div><div class="card">${PRODS.map(([k, n]) => `<label class="check"><input type="checkbox" data-pr="${k}" ${t.excl && t.excl[k] ? '' : 'checked'}>${lnBadge(n.slice(0, 1), k)}<span>${n}</span></label>`).join('')}</div>`;
+  }
   if (t.type === 'weather') h += `<div class="note" style="border:0;padding:0 4px">Standort kommt aus Verwaltung → Standort (${esc(S.ortName)}).</div>`;
   h += `<button class="btn danger" id="tcDel" style="width:100%;margin-top:12px">${ic('trash')} Kachel löschen</button>`;
   openSheet(h, r => {
@@ -2073,28 +2185,15 @@ function openTileConfig(t) {
     const q = $('#tcQ', r); if (q) q.onchange = e => { t.q = e.target.value; sv(); };
     $('#tcDel', r).onclick = () => { const [p] = findTile(t.id); if (p && confirm('Kachel löschen?')) { p.tiles.splice(p.tiles.indexOf(t), 1); sv(); closeSheet(); } };
     if (t.type === 'transit') {
-      let timer;
-      $('#tcSearch', r).oninput = e => {
-        clearTimeout(timer); const qv = e.target.value.trim(); const box = $('#tcResults', r);
-        if (qv.length < 3) { box.innerHTML = ''; return; }
-        timer = setTimeout(() => {
-          box.innerHTML = '<div class="note">Suche …</div>';
-          fetch(`${TR_API}/locations?query=${encodeURIComponent(qv)}&results=8&stops=true&addresses=false&poi=false`)
-            .then(x => { if (!x.ok) throw 0; return x.json(); })
-            .then(list => {
-              const st = list.filter(s => s.type === 'stop' || s.type === 'station');
-              box.innerHTML = st.length ? st.map(s => `<div class="row" data-stop="${esc(s.id)}" data-name="${esc(s.name)}"><div class="ricon">${ic('transit')}</div><div class="rtxt"><b>${esc(s.name)}</b></div><span class="chev">${ic('chev')}</span></div>`).join('') : '<div class="note">Nichts gefunden</div>';
-              box.querySelectorAll('[data-stop]').forEach(row => row.onclick = () => {
-                t.stop = { id: row.dataset.stop, name: row.dataset.name }; delete DEP[t.stop.id]; sv(); toast('Haltestelle: ' + t.stop.name); openTileConfig(t);
-              });
-            })
-            .catch(() => { box.innerHTML = '<div class="note">Fahrplan-Dienst nicht erreichbar. Später erneut versuchen.</div>'; });
-        }, 450);
-      };
-      $('#tcLines', r).onchange = e => { t.lines = e.target.value.trim(); sv(); };
-      $('#tcDir', r).onchange = e => { t.dir = e.target.value.trim(); sv(); };
+      $('#tcMode', r).onchange = e => { t.mode = e.target.value; sv(); openTileConfig(t); };
+      stopSearch(r, '#tcSearch', '#tcResults', s => { t.stop = s; sv(); toast((route ? 'Start: ' : 'Haltestelle: ') + s.name); openTileConfig(t); });
+      if (route) stopSearch(r, '#tcSearch2', '#tcResults2', s => { t.to = s; sv(); toast('Ziel: ' + s.name); openTileConfig(t); });
+      const li = $('#tcLines', r); if (li) li.onchange = e => { t.lines = e.target.value.trim(); sv(); };
+      const di = $('#tcDir', r); if (di) di.onchange = e => { t.dir = e.target.value.trim(); sv(); };
       $('#tcCount', r).onchange = e => { t.count = +e.target.value || undefined; sv(); };
+      $('#tcList', r).onchange = e => { t.listCount = +e.target.value || 5; sv(); };
       $('#tcWalk', r).onchange = e => { t.walk = clamp(+e.target.value || 0, 0, 60) || undefined; sv(); };
+      r.querySelectorAll('[data-pr]').forEach(c => c.onchange = () => { t.excl = t.excl || {}; t.excl[c.dataset.pr] = !c.checked; sv(); });
     }
   });
 }
@@ -2139,15 +2238,193 @@ function openWeather() {
   openSheet(shead('cloudsun', 'Wetter', S.ortName) + '<div id="wxBody"></div>', null, draw);
 }
 function openTransit(t) {
+  const route = t.mode === 'route', open = new Set();
   const draw = () => {
     const el = $('#trBody'); if (!el) return;
-    const c = departures(t.stop.id);
-    const html = c.list ? (depFiltered(t, c.list).slice(0, 25).map(d => depRow(d, t.walk)).join('') || '<div class="sub">Keine Abfahrten in den nächsten 90 Minuten.</div>') : `<div class="sub">${c.err ? esc(c.err) : 'Lädt …'}</div>`;
-    const full = `<div class="deps big">${html}</div><div class="sub" style="text-align:center;margin-top:10px">${c.t ? 'Stand ' + hhmm(new Date(c.t)) + ' · ' : ''}aktualisiert alle 30 s · BVG/VBB</div>`;
-    if (el._h !== full) { el.innerHTML = full; el._h = full; }
+    let html, c;
+    if (route) {
+      c = journeys(t);
+      const js = (c.list || []).filter(j => jrnInfo(j).min >= -1).slice(0, listN(t));
+      html = c.list ? (js.map((j, i) => jrnRow(j, t.walk, i) + (open.has(i) ? `<div class="legs">${jrnLegs(j)}</div>` : '')).join('') || '<div class="sub">Keine Verbindungen gefunden.</div>') : `<div class="sub">${c.err ? esc(c.err) : 'Lädt …'}</div>`;
+    } else {
+      c = departures(t);
+      html = c.list ? (depFiltered(t, c.list).slice(0, listN(t)).map(d => depRow(d, t.walk)).join('') || '<div class="sub">Keine Abfahrten in den nächsten 90 Minuten.</div>') : `<div class="sub">${c.err ? esc(c.err) : 'Lädt …'}</div>`;
+    }
+    const full = `<div class="deps big">${html}</div><div class="sub" style="text-align:center;margin-top:10px">${c.t ? 'Stand ' + hhmm(new Date(c.t)) + ' · ' : ''}aktualisiert ${route ? 'jede Minute' : 'alle 30 s'} · BVG/VBB${route ? ' · Verbindung antippen für Details' : ''}</div>`;
+    if (el._h !== full) {
+      el.innerHTML = full; el._h = full;
+      el.querySelectorAll('.jr[data-j]').forEach(row => row.onclick = () => { const i = +row.dataset.j; open.has(i) ? open.delete(i) : open.add(i); el._h = ''; draw(); });
+    }
   };
-  openSheet(shead('transit', t.title || t.stop.name, [t.lines, t.dir].filter(Boolean).join(' · ') || 'Alle Linien') + '<div id="trBody"></div><button class="btn" id="trCfg" style="width:100%;margin-top:12px">Einstellen</button>',
+  const title = t.title || (route ? `${short(t.stop.name)} → ${short(t.to.name)}` : t.stop.name);
+  openSheet(shead('transit', title, route ? 'Verbindungen' : ([t.lines, t.dir].filter(Boolean).join(' · ') || 'Alle Linien')) + '<div id="trBody"></div><button class="btn" id="trCfg" style="width:100%;margin-top:12px">Einstellen</button>',
     r => $('#trCfg', r).onclick = () => openTileConfig(t), draw);
+}
+
+/* =====================================================================
+   KALENDER (v0.5.1)
+   ===================================================================== */
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const pymd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const EVS = () => (S.events = S.events || []);
+const REP = [['none', 'Keine'], ['daily', 'Täglich'], ['weekdays', 'Wochentags (Mo–Fr)'], ['weekly', 'Wöchentlich'], ['monthly', 'Monatlich'], ['yearly', 'Jährlich']];
+function occursOn(ev, d) {
+  const b = pymd(ev.date); d = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (d < b) return false;
+  if (ev.until && d > pymd(ev.until)) return false;
+  switch (ev.rep || 'none') {
+    case 'none': return +d === +b;
+    case 'daily': return true;
+    case 'weekdays': return d.getDay() >= 1 && d.getDay() <= 5;
+    case 'weekly': return d.getDay() === b.getDay();
+    case 'monthly': return d.getDate() === b.getDate();
+    case 'yearly': return d.getDate() === b.getDate() && d.getMonth() === b.getMonth();
+  }
+  return false;
+}
+const evOn = d => EVS().filter(e => occursOn(e, d)).sort((a, b) => (a.allDay ? '00:00' : a.start || '') < (b.allDay ? '00:00' : b.start || '') ? -1 : 1);
+const at = (d, hm) => { const [h, m] = (hm || '00:00').split(':').map(Number); const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m); return x; };
+function nextOcc(n, days) {
+  const out = [], n0 = now();
+  for (let i = 0; i < days && out.length < n; i++) {
+    const d = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate() + i);
+    for (const ev of evOn(d)) {
+      const end = ev.allDay ? at(d, '23:59') : at(d, ev.end || ev.start);
+      if (end < n0) continue;
+      out.push({ ev, d, start: ev.allDay ? d : at(d, ev.start) });
+      if (out.length >= n) break;
+    }
+  }
+  return out;
+}
+function occLabel(o) {
+  const n0 = now(), td = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate()), diff = Math.round((o.d - td) / 86400000);
+  const day = diff === 0 ? 'Heute' : diff === 1 ? 'Morgen' : o.d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
+  return day + (o.ev.allDay ? '' : ' ' + o.ev.start);
+}
+const linked = ev => !!(ev.onStart?.q || Object.keys(ev.onStart?.acts || {}).length || ev.onEnd?.q || Object.keys(ev.onEnd?.acts || {}).length);
+
+/* Auslösen (nur solange die App offen ist – zuverlässig erst mit Home Assistant) */
+const FIRED_LS = 'wohnwerk.fired.v1', SEEN_LS = 'wohnwerk.seen.v1';
+let FIRED = {}; try { FIRED = JSON.parse(localStorage.getItem(FIRED_LS) || '{}'); } catch (e) {}
+function runTrigger(tr) {
+  if (!tr) return;
+  if (tr.q) { const q = S.quick.find(x => x.id === tr.q); if (q) for (const [id, a] of Object.entries(q.acts || {})) if (BY[id]) applyAct(BY[id], a); }
+  for (const [id, a] of Object.entries(tr.acts || {})) if (BY[id]) applyAct(BY[id], a);
+}
+function checkEvents() {
+  const t = Date.now(); let last = 0;
+  try { last = +localStorage.getItem(SEEN_LS) || t; } catch (e) { last = t; }
+  const missed = [];
+  for (let k = -1; k <= 0; k++) {
+    const base = new Date(); const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + k);
+    for (const ev of evOn(d)) for (const kind of ['s', 'e']) {
+      const tr = kind === 's' ? ev.onStart : ev.onEnd; if (!tr || !(tr.q || Object.keys(tr.acts || {}).length)) continue;
+      let when = kind === 's' ? (ev.allDay ? at(d, '00:00') : at(d, ev.start)) : (ev.allDay ? at(d, '23:59') : at(d, ev.end || ev.start));
+      if (kind === 's' && ev.lead) when = new Date(when - ev.lead * 60000);
+      const key = `${ev.id}|${ymd(d)}|${kind}`;
+      if (FIRED[key] || when > t || when < last - 1000) continue;
+      FIRED[key] = t;
+      const what = `„${ev.title}“ – ${kind === 's' ? 'Beginn' : 'Ende'}`;
+      if (t - when < 3 * 60000) { runTrigger(tr); log('switch', 'calendar', `Kalender: ${what} ausgeführt`); toast(`Kalender: ${ev.title}`); }
+      else { missed.push(what + ' ' + hhmm(when)); log('hint', 'calendar', `Kalender verpasst (App war geschlossen): ${what} ${hhmm(when)}`); }
+    }
+  }
+  for (const k of Object.keys(FIRED)) if (t - FIRED[k] > 3 * 86400000) delete FIRED[k];
+  try { localStorage.setItem(FIRED_LS, JSON.stringify(FIRED)); localStorage.setItem(SEEN_LS, String(t)); } catch (e) {}
+  if (missed.length) toast(`${missed.length} verpasste Kalender-Aktion${missed.length > 1 ? 'en' : ''} – siehe Verlauf`);
+}
+
+/* Monats- / Jahresansicht */
+const CV = { mode: 'month', y: 0, m: 0, sel: null };
+const MON = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+function monthCells(y, m) {
+  const f = new Date(y, m, 1), start = (f.getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate(), cells = [];
+  for (let i = 0; i < start; i++) cells.push(null);
+  for (let d = 1; d <= days; d++) cells.push(new Date(y, m, d));
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+function openCalendar(keep) {
+  const n0 = now();
+  if (!keep || !CV.y) { CV.y = n0.getFullYear(); CV.m = n0.getMonth(); CV.sel = ymd(n0); CV.mode = 'month'; }
+  const draw = () => {
+    const el = $('#calBody'); if (!el) return;
+    const today = ymd(now());
+    if (CV.mode === 'year') {
+      el.innerHTML = `<div class="calnav"><button data-cn="-1">${ic('chevL')}</button><b>${CV.y}</b><button data-cn="1">${ic('chev')}</button><button class="btn" data-cm="month">Monat</button></div>
+        <div class="calyear">${MON.map((mn, mi) => `<button class="cym" data-ym="${mi}"><b>${mn}</b><div class="cyg">${monthCells(CV.y, mi).map(d => d ? `<i class="${ymd(d) === today ? 't' : ''} ${evOn(d).length ? 'e' : ''}">${d.getDate()}</i>` : '<i></i>').join('')}</div></button>`).join('')}</div>`;
+    } else {
+      const sel = pymd(CV.sel), list = evOn(sel);
+      el.innerHTML = `<div class="calnav"><button data-cn="-1">${ic('chevL')}</button><b>${MON[CV.m]} ${CV.y}</b><button data-cn="1">${ic('chev')}</button><button class="btn" data-cm="year">Jahr</button></div>
+        <div class="calgrid" id="calGrid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<span class="wd">${w}</span>`).join('')}
+        ${monthCells(CV.y, CV.m).map(d => { if (!d) return '<span></span>'; const k = ymd(d), evs = evOn(d);
+          return `<button class="cd ${k === today ? 't' : ''} ${k === CV.sel ? 's' : ''}" data-cd="${k}"><b>${d.getDate()}</b><span>${evs.slice(0, 3).map(e => `<i class="${linked(e) ? 'l' : ''} ${e.mine ? 'm' : ''}"></i>`).join('')}</span></button>`; }).join('')}</div>
+        <div class="caldayh"><b>${sel.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</b><button class="btn primary" id="calAdd">${ic('plus')} Termin</button></div>
+        <div class="card">${list.length ? list.map(e => `<div class="row" data-ev="${e.id}"><div class="ricon ${linked(e) ? 'on' : ''}">${ic(linked(e) ? 'link' : 'calendar')}</div>
+          <div class="rtxt"><b>${esc(e.title)}</b><span>${e.allDay ? 'Ganztägig' : e.start + (e.end ? '–' + e.end : '')}${e.rep && e.rep !== 'none' ? ' · ' + REP.find(r => r[0] === e.rep)[1] : ''}${e.mine ? ' · nur für mich' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('') : '<div class="note" style="border:0">Keine Termine an diesem Tag.</div>'}</div>`;
+    }
+    el.querySelectorAll('[data-cn]').forEach(b => b.onclick = () => { if (CV.mode === 'year') CV.y += +b.dataset.cn; else { CV.m += +b.dataset.cn; if (CV.m < 0) { CV.m = 11; CV.y--; } if (CV.m > 11) { CV.m = 0; CV.y++; } } draw(); });
+    el.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => { CV.mode = b.dataset.cm; draw(); });
+    el.querySelectorAll('[data-ym]').forEach(b => b.onclick = () => { CV.m = +b.dataset.ym; CV.mode = 'month'; CV.sel = ymd(new Date(CV.y, CV.m, 1)); draw(); });
+    el.querySelectorAll('[data-cd]').forEach(b => b.onclick = () => { CV.sel = b.dataset.cd; draw(); });
+    el.querySelectorAll('[data-ev]').forEach(r => r.onclick = () => editEvent(EVS().find(e => e.id === r.dataset.ev)));
+    const add = $('#calAdd', el); if (add) add.onclick = () => editEvent(null, CV.sel);
+    const g = $('#calGrid', el);
+    if (g) { let x0 = null; g.addEventListener('touchstart', e => x0 = e.touches[0].clientX, { passive: true });
+      g.addEventListener('touchend', e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 50) el.querySelector(`[data-cn="${dx < 0 ? 1 : -1}"]`).click(); }); }
+  };
+  openSheet(shead('calendar', 'Kalender', 'Termine & Verknüpfungen') + '<div id="calBody"></div>', () => draw());
+}
+function trigEditor(id, tr) {
+  tr = tr || {};
+  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker'];
+  return `<div class="field"><label>Schnellaktion</label><select data-tq="${id}">${opt([['', '— keine'], ...S.quick.map(q => [q.id, q.name])], tr.q || '')}</select></div>
+    <details class="trdev"><summary>Einzelne Geräte (${Object.keys(tr.acts || {}).length})</summary>
+    ${groups.map(g => { const ds = DEV.filter(d => d.type === g); return ds.length ? `<div class="sectiontitle">${TYPE_NAME[g]}</div>` + ds.map(d => `<div class="field"><label>${esc(d.name)} <span class="sub">· ${roomName(d.room)}</span></label><select data-ta="${id}" data-dev="${d.id}">${opt(ACT_OPTS[g], tr.acts?.[d.id] || '')}</select></div>`).join('') : ''; }).join('')}</details>`;
+}
+function editEvent(ev, date) {
+  const isNew = !ev;
+  const e = ev ? deep(ev) : { id: 'e' + Date.now().toString(36), title: '', date: date || ymd(now()), allDay: false, start: '18:00', end: '19:00', rep: 'none', mine: false, lead: 0, onStart: {}, onEnd: {} };
+  const h = shead('calendar', isNew ? 'Neuer Termin' : 'Termin', e.mine ? 'Nur für mich' : 'Für alle') + `
+    <div class="card">
+      <div class="field col"><label>Titel</label><input type="text" id="evT" value="${esc(e.title)}" placeholder="z. B. Urlaub, Filmabend"></div>
+      <div class="field"><label>Datum</label><input type="date" id="evD" value="${e.date}"></div>
+      <div class="field"><label>Ganztägig</label><label class="tog"><input type="checkbox" id="evAll" ${e.allDay ? 'checked' : ''}><span></span></label></div>
+      <div class="field evtime"><label>Von</label><input type="time" id="evS" value="${e.start || ''}"></div>
+      <div class="field evtime"><label>Bis</label><input type="time" id="evE" value="${e.end || ''}"></div>
+      <div class="field"><label>Wiederholung</label><select id="evR">${opt(REP, e.rep || 'none')}</select></div>
+      <div class="field" id="evUrow"><label>Wiederholen bis</label><input type="date" id="evU" value="${e.until || ''}"></div>
+      <div class="field"><label>Für alle</label><label class="tog"><input type="checkbox" id="evShare" ${e.mine ? '' : 'checked'}><span></span></label></div>
+    </div>
+    <div class="sectiontitle">Zu Beginn auslösen</div><div class="card">${trigEditor('s', e.onStart)}
+      <div class="field"><label>Vorlauf</label><select id="evL">${opt([['0', 'keiner'], ['5', '5 Min. vorher'], ['10', '10 Min. vorher'], ['15', '15 Min. vorher'], ['30', '30 Min. vorher'], ['60', '1 Std. vorher']], String(e.lead || 0))}</select></div></div>
+    <div class="sectiontitle">Am Ende auslösen</div><div class="card">${trigEditor('e', e.onEnd)}</div>
+    <div class="note" style="border:0;padding:0 4px 10px">Aktionen laufen vorerst nur, solange die App geöffnet ist. Mit Home Assistant werden sie zuverlässig zur richtigen Zeit ausgeführt.</div>
+    <div class="btnrow"><button class="btn primary" id="evSave">Speichern</button>${isNew ? '' : '<button class="btn danger" id="evDel">Löschen</button>'}<button class="btn" id="evBack">Zurück</button></div>`;
+  openSheet(h, r => {
+    const vis = () => { const all = $('#evAll', r).checked; r.querySelectorAll('.evtime').forEach(x => x.style.display = all ? 'none' : ''); $('#evUrow', r).style.display = $('#evR', r).value === 'none' ? 'none' : ''; };
+    $('#evAll', r).onchange = vis; $('#evR', r).onchange = vis; vis();
+    const back = () => openCalendar(true);
+    $('#evBack', r).onclick = back;
+    $('#evSave', r).onclick = () => {
+      e.title = $('#evT', r).value.trim() || 'Termin'; e.date = $('#evD', r).value || e.date; e.allDay = $('#evAll', r).checked;
+      e.start = $('#evS', r).value || '00:00'; e.end = $('#evE', r).value || ''; if (e.end && e.end < e.start) e.end = e.start;
+      e.rep = $('#evR', r).value; e.until = e.rep !== 'none' && $('#evU', r).value ? $('#evU', r).value : undefined;
+      e.mine = !$('#evShare', r).checked; e.lead = +$('#evL', r).value || 0;
+      for (const k of ['s', 'e']) {
+        const tr = { q: $(`[data-tq="${k}"]`, r).value || undefined, acts: {} };
+        r.querySelectorAll(`[data-ta="${k}"]`).forEach(s => { if (s.value) tr.acts[s.dataset.dev] = s.value; });
+        if (k === 's') e.onStart = tr; else e.onEnd = tr;
+      }
+      const i = EVS().findIndex(x => x.id === e.id); if (i >= 0) EVS()[i] = e; else EVS().push(e);
+      // Nicht rückwirkend auslösen, was heute schon vorbei ist
+      const d = new Date(); for (const k of ['s', 'e']) { const key = `${e.id}|${ymd(d)}|${k}`; const w = k === 's' ? at(d, e.allDay ? '00:00' : e.start) : at(d, e.allDay ? '23:59' : (e.end || e.start)); if (w < d && occursOn(e, d)) FIRED[key] = Date.now(); }
+      saveSettings(); CV.sel = e.date; const dd = pymd(e.date); CV.y = dd.getFullYear(); CV.m = dd.getMonth();
+      toast(isNew ? 'Termin angelegt' : 'Termin gespeichert'); refresh(); back();
+    };
+    const del = $('#evDel', r); if (del) del.onclick = () => { if (!confirm(`„${e.title}“ löschen?`)) return; S.events = EVS().filter(x => x.id !== e.id); saveSettings(); refresh(); back(); };
+  });
 }
 
 /* ---------------- Start ---------------- */
