@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.6';
+const VERSION = '0.7';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -164,7 +164,7 @@ function coverText(s) {
 function valText(d) {
   const s = d.st;
   switch (d.type) {
-    case 'light': return s.on ? `An · ${s.bri} %` : 'Aus';
+    case 'light': return s.on ? `An · ${s.bri} %${s.fx ? ' · ' + FXN[s.fx] : ''}` : 'Aus';
     case 'switch': return s.on ? 'An' : 'Aus';
     case 'plug': return s.on ? `An · ${fmtW(s.w)}` : 'Aus';
     case 'cover': return coverText(s);
@@ -528,7 +528,18 @@ function tube(pts, col, a) {
 function lightsOn() {
   return DEV.filter(d => (d.type === 'light' || d.type === 'switch') && d.st.on && !d.hidden).map(d => ({
     x: d.x, y: d.y, zone: zoneAt(d.x, d.y) || ROOMS[d.room]?.zone, r: d.radius || 2.5,
-    bri: d.type === 'light' ? d.st.bri / 100 : 0.9, c: T.lamp(hex(d.type === 'light' ? d.st.color : '#fff0d8')) }));
+    ...fxLight(d) }));
+}
+const fxNoise = (t, ph) => (Math.sin(t * 2.1 + ph) + Math.sin(t * 5.3 + ph * 1.7) * 0.6 + Math.sin(t * 11.7 + ph * 2.3) * 0.35) / 1.95;
+function fxLight(d) {
+  if (d.type !== 'light') return { bri: 0.9, c: T.lamp(hex('#fff0d8')) };
+  let bri = d.st.bri / 100, c = hex(d.st.color || '#ffe0b5');
+  const fx = d.st.fx; if (!fx) return { bri, c: T.lamp(c) };
+  const t = performance.now() / 1000, ph = (d.x * 7.3 + d.y * 3.1) % 6.28, n = fxNoise(t, ph);
+  if (fx === 'kerze') { bri *= 0.8 + 0.2 * n; c = mixC(c, [255, 160, 70], 0.55); }
+  else if (fx === 'feuer') { const m = 0.5 + 0.5 * fxNoise(t * 1.6, ph + 1); bri *= 0.62 + 0.38 * (0.5 + 0.5 * n); c = mixC([255, 70, 20], [255, 175, 60], m); }
+  else if (fx === 'funkeln') { const sp = Math.max(0, fxNoise(t * 3.2, ph + 2)); bri *= 0.65 + 0.6 * sp ** 3; c = mixC(c, [255, 255, 255], sp ** 4 * 0.6); }
+  return { bri: clamp(bri, 0.02, 1.2), c: T.lamp(c) };
 }
 function lightAt(x, y, zone, L) {
   let r = 0, g = 0, b = 0;
@@ -800,7 +811,7 @@ function updateBadges() {
     if (d._wasOn === false && on && S.style === 'cyber') { el.classList.remove('ignite'); void el.offsetWidth; el.classList.add('ignite'); clearTimeout(d._ig); d._ig = setTimeout(() => el.classList.remove('ignite'), 750); }
     d._wasOn = on;
     el.classList.toggle('on', on);
-    if (d.type === 'light') el.style.setProperty('--lc', d.st.color);
+    if (d.type === 'light') { el.style.setProperty('--lc', d.st.color); el.dataset.fx = d.st.on && d.st.fx || ''; }
     if (d.type === 'cover') el.style.setProperty('--cp', (100 - d.st.pos) + '%');
     const v = el.lastChild, t = badgeText(d);
     if (v.textContent !== t) v.textContent = t;
@@ -840,7 +851,7 @@ function fitView() {
 }
 let lastCy = 0;
 function loop(t) {
-  if (curTab === 'v-plan' && S.style === 'cyber' && t - lastCy > 40 && lockEl.classList.contains('hidden')) { dirty = true; lastCy = t; }
+  if (curTab === 'v-plan' && (S.style === 'cyber' || DEV.some(d => d.type === 'light' && d.st.on && d.st.fx && !d.hidden)) && t - lastCy > 40 && lockEl.classList.contains('hidden')) { dirty = true; lastCy = t; }
   if (dirty && curTab === 'v-plan') render();
   requestAnimationFrame(loop);
 }
@@ -1124,6 +1135,26 @@ function updateValues(root) {
 }
 const SW_COLOR = ['#ffd8a8', '#fff4e0', '#e8f1ff', '#ff5a4f', '#ff9a3c', '#ffd23f', '#5fd36b', '#3fd3d0', '#4f7dff', '#9b5cff', '#ff5ac8'];
 const SW_CT = ['#ffc98a', '#ffe0b5', '#fff4e0', '#e8f1ff'];
+const FX = [['', 'Kein'], ['kerze', 'Kerze'], ['feuer', 'Feuer'], ['funkeln', 'Funkeln']];
+const FXN = { kerze: 'Kerze', feuer: 'Feuer', funkeln: 'Funkeln' };
+const toHex = c => '#' + c.map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+function hsvHex(h, s, v) {
+  const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return toHex([f(5) * 255, f(3) * 255, f(1) * 255]);
+}
+function hexHsv(hx) {
+  const [r, g, b] = hex(hx).map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn;
+  let h = 0;
+  if (dd) h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
+  return [(h * 60 + 360) % 360, mx ? dd / mx : 0, mx];
+}
+function kelvinHex(k) { // Näherung Farbtemperatur → RGB
+  const t = k / 100;
+  const r = t <= 66 ? 255 : 329.7 * Math.pow(t - 60, -0.1332);
+  const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.12 * Math.pow(t - 60, -0.0755);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
+  return toHex([r, g, b]);
+}
 function slider(id, val, min = 0, max = 100, step = 1) {
   return `<input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}" style="--p:${(val - min) / (max - min) * 100}%">`;
 }
@@ -1147,13 +1178,61 @@ function openDevice(d) {
   }
   if (d.type === 'light') {
     h += `<div class="ctl"><div class="lbl">Helligkeit <b id="briL">${s.bri} %</b></div>${slider('bri', s.bri, 1, 100)}</div>`;
-    const sw = d.color ? SW_COLOR : SW_CT;
-    h += `<div class="ctl"><div class="lbl">${d.color ? 'Farbe' : 'Lichtfarbe'}</div><div class="swatches">${sw.map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('')}</div></div>`;
+    if (d.color) h += `<div class="ctl"><div class="lbl">Farbe <b id="colL"></b></div><div class="cwrap"><div class="cwheel" id="cw"><i id="cwm"></i></div></div></div>`;
+    h += `<div class="ctl"><div class="lbl">Weißton <b id="ctL"></b></div><input type="range" class="ctr" id="ctk" min="2200" max="6500" step="50" value="${s.ct || 2700}"><div class="lbl sub" style="margin-top:4px"><span>warm</span><span>kalt</span></div></div>`;
+    const swHtml = () => {
+      const base = d.color ? SW_COLOR : SW_CT, fav = d.color ? (S.favColors || []) : [];
+      return base.map(c => `<button class="sw" data-c="${c}" style="background:${c}"></button>`).join('') +
+        fav.map(c => `<button class="sw fav" data-c="${c}" data-fav="1" style="background:${c}"></button>`).join('') +
+        (d.color ? `<button class="sw add" id="swAdd" title="Aktuelle Farbe merken">+</button>` : '');
+    };
+    h += `<div class="ctl"><div class="lbl">Schnellwahl${d.color ? ' <span class="sub">Halten löscht Favorit</span>' : ''}</div><div class="swatches" id="swl">${swHtml()}</div></div>`;
+    h += `<div class="ctl"><div class="lbl">Effekt</div><div class="chips fxchips">${FX.map(([k, n]) => `<button class="chip" data-fx="${k}">${n}</button>`).join('')}</div>
+      <div class="sub" style="margin-top:6px">Im Demo-Modus nur im Grundriss simuliert – echte Hue-Effekte kommen mit Home Assistant.</div></div>`;
     mount = r => {
       bindSlider($('#bri', r), (v, fin) => { $('#briL', r).textContent = v + ' %'; setDev(d.id, { bri: v, on: true }, !fin); });
-      r.querySelectorAll('.sw').forEach(b => b.onclick = () => setDev(d.id, { color: b.dataset.c, on: true }));
+      const ctk = $('#ctk', r);
+      bindSlider(ctk, (v, fin) => setDev(d.id, { ct: v, color: kelvinHex(v), fx: '', on: true }, !fin));
+      const bindSw = () => {
+        r.querySelectorAll('#swl .sw[data-c]').forEach(b => {
+          let lt = null, held = false;
+          b.onpointerdown = () => { held = false; if (b.dataset.fav) lt = setTimeout(() => { held = true; S.favColors = (S.favColors || []).filter(c => c !== b.dataset.c); saveSettings(); $('#swl', r).innerHTML = swHtml(); bindSw(); upd(); }, 550); };
+          b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(lt);
+          b.onclick = () => { if (!held) setDev(d.id, { color: b.dataset.c, fx: '', on: true }); };
+        });
+        const add = $('#swAdd', r);
+        if (add) add.onclick = () => { const c = d.st.color; S.favColors = (S.favColors || []).filter(x => x !== c); S.favColors.push(c); if (S.favColors.length > 12) S.favColors.shift(); saveSettings(); $('#swl', r).innerHTML = swHtml(); bindSw(); upd(); };
+      };
+      bindSw();
+      r.querySelectorAll('[data-fx]').forEach(b => b.onclick = () => setDev(d.id, { fx: b.dataset.fx, on: true }));
+      const cw = $('#cw', r);
+      if (cw) {
+        let act = false;
+        const pick = (e, fin) => {
+          const rc = cw.getBoundingClientRect(), R = rc.width / 2, dx = e.clientX - rc.left - R, dy = e.clientY - rc.top - R;
+          const sat = Math.min(1, Math.hypot(dx, dy) / R), hue = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+          setDev(d.id, { color: hsvHex(hue, sat, 1), fx: '', on: true }, !fin);
+        };
+        cw.addEventListener('pointerdown', e => { act = true; try { cw.setPointerCapture(e.pointerId); } catch (_) {} pick(e, false); e.preventDefault(); });
+        cw.addEventListener('pointermove', e => { if (act) pick(e, false); });
+        const end = e => { if (!act) return; act = false; pick(e, true); };
+        cw.addEventListener('pointerup', end);
+        cw.addEventListener('pointercancel', () => { act = false; setDev(d.id, {}, false); });
+      }
     };
-    upd = () => { setSliderVal($('#bri'), d.st.bri); $$('.sw').forEach(b => b.classList.toggle('on', b.dataset.c === d.st.color)); };
+    upd = () => {
+      setSliderVal($('#bri'), d.st.bri);
+      $$('#swl .sw[data-c]').forEach(b => b.classList.toggle('on', b.dataset.c.toLowerCase() === (d.st.color || '').toLowerCase()));
+      $$('[data-fx]').forEach(b => b.classList.toggle('on', (b.dataset.fx || '') === (d.st.fx || '')));
+      const ctk = $('#ctk'); if (ctk && !ctk.isBusy?.()) ctk.value = d.st.ct || 2700;
+      if ($('#ctL')) $('#ctL').textContent = (ctk ? ctk.value : d.st.ct || 2700) + ' K';
+      const m = $('#cwm');
+      if (m) {
+        const [hh, ss] = hexHsv(d.st.color || '#ffffff'), a = hh * Math.PI / 180;
+        m.style.left = 50 + Math.sin(a) * ss * 50 + '%'; m.style.top = 50 - Math.cos(a) * ss * 50 + '%'; m.style.background = d.st.color;
+        $('#colL').innerHTML = `<i class="cdot" style="background:${d.st.color}"></i>`;
+      }
+    };
   }
   if (d.type === 'plug') {
     h += `<div class="stats"><div class="stat"><span>Leistung jetzt</span><b id="pw"></b></div><div class="stat"><span>Heute</span><b id="pt"></b></div></div>`;
@@ -2007,7 +2086,7 @@ function tileBody(t) {
   }
   if (t.type === 'clock') {
     const n = now();
-    return { on: false, html: `<div class="kt-clock ${t.noDate ? 'nodate' : ''}">${hhmm(n)}</div>${t.noDate ? '' : `<div class="kt-date">${n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div>`}` };
+    return { on: false, html: `<div class="kt-time ${t.noDate ? 'nodate' : ''}">${hhmm(n)}</div>${t.noDate ? '' : `<div class="kt-date">${n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div>`}` };
   }
   if (t.type === 'quick') {
     const q = S.quick.find(x => x.id === t.q);
@@ -2685,7 +2764,7 @@ function tileBody2(t, wide) {
   }
   if (t.type === 'cam') {
     const d = BY[t.dev] || DEV.find(x => x.type === 'camera');
-    return { html: `<div class="kt-cam"><span>${ic('camera')}</span><b>${esc(t.title || d?.name || 'Kamera')}</b><em>${d?.st.last ? 'Ereignis ' + hhmm(d.st.last) : 'Bild kommt mit Home Assistant'}</em></div>` };
+    return { html: `<div class="kt-camview"><span>${ic('camera')}</span><b>${esc(t.title || d?.name || 'Kamera')}</b><em>${d?.st.last ? 'Ereignis ' + hhmm(d.st.last) : 'Bild kommt mit Home Assistant'}</em></div>` };
   }
   if (t.type === 'people') {
     const P = S.people || [], home = P.filter(p => p.home);
