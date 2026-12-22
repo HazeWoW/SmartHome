@@ -1,6 +1,6 @@
 {
-  "name": "Wohnwerk",
-  "short_name": "Wohnwerk",
+  "name": "SmartHome",
+  "short_name": "SmartHome",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

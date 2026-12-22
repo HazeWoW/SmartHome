@@ -1,5 +1,5 @@
 /* =====================================================================
-   Wohnwerk – Grundriss, Demo-Geräte und Standardwerte
+   SmartHome – Grundriss, Demo-Geräte und Standardwerte
    =====================================================================
 
    ============================ HIER ANPASSEN ============================
@@ -7,7 +7,7 @@
    „Verwaltung“ ändern – die Werte dort haben Vorrang.
    ===================================================================== */
 const DEFAULTS = {
-  appName: 'Wohnwerk',
+  appName: 'SmartHome',
   ortName: 'Berlin', lat: 52.52, lon: 13.405,
   style: 'modern',              // 'modern' | 'steam' (Steampunk) | 'cyber' (Cyberpunk)
   themeMode: 'auto',            // 'auto' | 'light' | 'dark'
@@ -26,7 +26,15 @@ const DEFAULTS = {
     { id: 'q_kino', name: 'Kino', icon: 'film', acts: {
       c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play' } },
   ],
-  // Kachel-Seiten (Tab „Kacheln“). Typen: light, speaker, plug, cover, heat, sensor, energy, weather, transit, quick, clock, calendar
+  // Raumklima: Luftfeuchte-Grenzen (%) und Wohlfühltemperatur je Raum (°C von–bis)
+  climate: { ok: 60, warn: 60, urgent: 70, dry: 35,
+    temps: { wohnen: [22, 24], schlafen: [16, 19], bad: [22, 24], kind: [20, 22], kueche: [20, 22], diele: [19, 22], hwr: [16, 22] } },
+  batWarn: 20,                  // Batterie-Warnung unter … %
+  // Müllabfuhr: Rhythmus je Tonne (every = Wochen, start = Datum einer Abholung), Erinnerung am Vortag
+  waste: { remind: '18:00', rules: [], ics: [] },
+  people: [],                   // Wer ist zu Hause – Personen werden in der App angelegt
+  // Kachel-Seiten (Tab „Kacheln“). Typen: light, speaker, plug, cover, heat, sensor, energy, weather, transit, quick, clock, calendar,
+  // run, climate, status, air, list, sun, waste, cam, people
   // size: 's' = klein, 'w' = breit · room: optionaler Raumfilter · q: Schnellaktion · stop: Haltestelle (in der App wählen)
   tiles: { pages: [{ id: 'p1', name: 'Start', tiles: [
     { id: 't1', type: 'clock', size: 'w' }, { id: 't2', type: 'weather', size: 'w' },
@@ -164,6 +172,7 @@ const DEVICES = [
   { id: 'p_tv',    type: 'plug', name: 'Fernseher',    room: 'wohnen',   x: 8.3,  y: 4.5,  brand: 'Eightree', model: 'Steckdose', watt: 95, st: { on: false, w: 0, today: 0.31 } },
   { id: 'p_wm',    type: 'plug', name: 'Waschmaschine', room: 'hwr',     x: 8.05, y: 1.0,  brand: 'Eightree', model: 'Steckdose', watt: 0, st: { on: true, w: 2, today: 0.84 } },
   { id: 'p_kaffee', type: 'plug', name: 'Kaffeemaschine', room: 'kueche', x: 5.22, y: 5.9, brand: 'Eightree', model: 'Steckdose', watt: 3, st: { on: true, w: 3, today: 0.22 } },
+  { id: 'p_spuel', type: 'plug', name: 'Geschirrspüler', room: 'kueche',  x: 3.95, y: 7.45, brand: 'Eightree', model: 'Steckdose', watt: 0, st: { on: true, w: 0.5, today: 0.42 } },
   { id: 'p_desk',  type: 'plug', name: 'Schreibtisch', room: 'kind',     x: 3.3,  y: 1.0,  brand: 'Eightree', model: 'Steckdose', watt: 45, st: { on: false, w: 0, today: 0.12 } },
   { id: 'm_diele', type: 'motion', name: 'Bewegungsmelder', room: 'diele', x: 3.25, y: 3.55, brand: 'Philips Hue', model: 'Motion Sensor', st: { motion: false, last: null, temp: 20.8, lux: 38, bat: 74 } },
   { id: 'm_bad',   type: 'motion', name: 'Bewegungsmelder', room: 'bad',   x: 0.6,  y: 4.6,  brand: 'Philips Hue', model: 'Motion Sensor', st: { motion: false, last: null, temp: 22.6, lux: 12, bat: 18 } },

@@ -1,6 +1,6 @@
-/* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
+/* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.5.2';
+const VERSION = '0.6';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -74,6 +74,12 @@ const IC = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   walk: '<circle cx="13" cy="4" r="1.8"/><path d="M10 21l2-6-2-3 1-4 3 2 3 1M8.5 13.5L7 17"/>',
+  washer: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4.5"/><path d="M7.5 6.5h.01M10.5 6.5h.01"/>',
+  drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  leaf: '<path d="M5 19c8 0 14-6 14-14-8 0-14 6-14 14z"/><path d="M5 19c3-4 6-7 10-10"/>',
+  list: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5.5 5"/>',
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
@@ -94,12 +100,14 @@ function loadSettings() {
   S.customDevices = s.customDevices || [];
   S.deleted = s.deleted || [];
   S.pin = s.pin || null;
+  if ((S.migr || 0) < 4 && S.appName === 'Wohnwerk') S.appName = 'SmartHome';
   if ((S.migr || 0) < 3) { // v0.3: Sonos in Schnellaktionen
     const add = { q_aus: { sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause' }, q_kino: { sp_wz: 'play' } };
     for (const q of S.quick) if (add[q.id]) q.acts = Object.assign({}, add[q.id], q.acts || {});
     if (!['modern', 'steam', 'cyber'].includes(S.style)) S.style = 'modern';
     S.migr = 3;
   }
+  S.migr = Math.max(S.migr || 0, 4);
 }
 function saveSettings() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 loadSettings();
@@ -255,7 +263,7 @@ function consumption() {
   }
   return w;
 }
-let lastTick = Date.now(), wmCycle = 600, coffeeSpike = 0;
+let dwCycle = 2400, lastTick = Date.now(), wmCycle = 600, coffeeSpike = 0;
 function simTick() {
   const t = Date.now(), dt = (t - lastTick) / 1000; lastTick = t;
   const nd = now();
@@ -271,7 +279,8 @@ function simTick() {
   // Steckdosen
   for (const d of DEV.filter(x => x.type === 'plug')) {
     if (!d.st.on) { d.st.w = 0; continue; }
-    if (d.id === 'p_wm') { wmCycle = (wmCycle + dt) % 900; d.st.w = wmCycle < 140 ? 1900 + 150 * Math.random() : wmCycle < 520 ? 120 + 260 * Math.random() : 2; }
+    if (d.id === 'p_spuel') { dwCycle = (dwCycle + dt) % 3600; d.st.w = dwCycle < 200 ? 1950 + 80 * Math.random() : dwCycle < 900 ? 40 + 25 * Math.random() : dwCycle < 1100 ? 1800 + 80 * Math.random() : dwCycle < 1600 ? 1 : dwCycle < 1700 ? 30 + 10 * Math.random() : 0.5; }
+    else if (d.id === 'p_wm') { wmCycle = (wmCycle + dt) % 900; d.st.w = wmCycle < 140 ? 1900 + 150 * Math.random() : wmCycle < 520 ? 120 + 260 * Math.random() : 2; }
     else if (d.id === 'p_kaffee') {
       if (coffeeSpike > 0) { coffeeSpike -= dt; d.st.w = 1250 + 60 * Math.random(); } else { d.st.w = 2.5; if (Math.random() < 0.004 * dt) coffeeSpike = 35; }
     } else d.st.w = (d.watt || 20) * (0.92 + 0.16 * Math.random());
@@ -308,7 +317,7 @@ function simTick() {
   }
   sim.cons = consumption();
   sim.grid = sim.cons - (sol ? sol.st.out : 0);
-  if (typeof checkEvents === 'function') checkEvents();
+  if (typeof checkEvents === 'function') { checkEvents(); runTick(); climateTick(dt); wasteTick(); }
   updateScene();
   refresh();
 }
@@ -372,7 +381,7 @@ function runQuick(q, el) {
 function warnings() {
   const w = [];
   for (const d of DEV) {
-    if (d.st.bat != null && d.st.bat < 20) w.push({ d, text: `${d.name} ${roomName(d.room)}: Batterie ${d.st.bat} %` });
+    if (d.st.bat != null && d.st.bat < (S.batWarn || 20)) w.push({ d, text: `${d.name} ${roomName(d.room)}: Batterie ${d.st.bat} %` });
     if (d.type === 'camera' && !d.st.online) w.push({ d, text: `${d.name} offline` });
   }
   return w;
@@ -1413,6 +1422,7 @@ function renderAdmin() {
     <div class="field col"><label>Zugriffstoken</label><input type="password" id="aHaTok" placeholder="Langlebiges Zugriffstoken" value="${esc(S.ha.token)}"></div>
     <div class="note">Die Verbindung wird erst nach der Home-Assistant-Einrichtung aktiv. Bis dahin laufen alle Geräte als Demo.</div>
   </div>
+  ${adminExtra()}
   <div class="sectiontitle">Sicherheit</div>
   <div class="card"><div class="row" id="aPin"><div class="ricon">${ic('lock')}</div><div class="rtxt"><b>PIN ändern</b><span>Wird bei jedem Öffnen abgefragt</span></div><span class="chev">${ic('chev')}</span></div></div>
   <div class="sectiontitle">Daten</div>
@@ -1428,7 +1438,7 @@ function renderAdmin() {
   <div class="foot">${esc(S.appName)} · Version ${VERSION} (Demo)</div>`;
 
   const save = () => { saveSettings(); renderHeader(); renderChips(); renderQuick(); };
-  $('#aName').onchange = e => { S.appName = e.target.value.trim() || 'Wohnwerk'; save(); };
+  $('#aName').onchange = e => { S.appName = e.target.value.trim() || 'SmartHome'; save(); };
   $('#aTheme').onchange = e => { S.themeMode = e.target.value; save(); applyTheme(); };
   $('#aStyle').onchange = e => { S.style = e.target.value; save(); applyTheme(true); };
   $('#aRain').onchange = e => { S.rain = e.target.checked; save(); dirty = true; };
@@ -1450,6 +1460,7 @@ function renderAdmin() {
   $('#dNew').onclick = () => addDevice();
   $('#dEditPlan').onclick = () => startEdit();
   $('#aPin').onclick = () => changePin();
+  bindAdminExtra(el, save);
   $('#aTouch').onchange = e => { touchDebug = e.target.checked; };
   $('#aExp').onclick = () => exportSettings();
   $('#aImp').onclick = () => $('#aImpFile').click();
@@ -1581,8 +1592,8 @@ function addDevice() {
 /* ---------------- Export / Import ---------------- */
 async function exportSettings() {
   const data = Object.assign({}, S); delete data.pin;
-  const txt = JSON.stringify({ app: 'wohnwerk', version: VERSION, exported: new Date().toISOString(), settings: data }, null, 2);
-  const name = `wohnwerk-einstellungen-${new Date().toISOString().slice(0, 10)}.json`;
+  const txt = JSON.stringify({ app: 'smarthome', version: VERSION, exported: new Date().toISOString(), settings: data }, null, 2);
+  const name = `smarthome-einstellungen-${new Date().toISOString().slice(0, 10)}.json`;
   try {
     const file = new File([txt], name, { type: 'application/json' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
@@ -1839,8 +1850,9 @@ const CAT = {
 };
 const TILE_TYPES = [
   ['light', 'Licht'], ['speaker', 'Lautsprecher'], ['plug', 'Steckdosen'], ['cover', 'Rollos'], ['heat', 'Heizung'], ['sensor', 'Sensoren'],
-  ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum'], ['calendar', 'Kalender']];
-const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar' };
+  ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum'], ['calendar', 'Kalender'],
+  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause']];
+const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', cam: 'camera', people: 'users' };
 const short = n => String(n || '').replace(/^(S\+U|S|U)\s+/, '').replace(/\s*\(Berlin\)$/, '');
 const tileName = t => t.title || (CAT[t.type] ? CAT[t.type].name + (t.room ? ' · ' + roomName(t.room) : '') : (TILE_TYPES.find(x => x[0] === t.type) || [, ''])[1]);
 const catDevs = (cat, room) => DEV.filter(d => CAT[cat].types.includes(d.type) && !d.hidden && (!room || d.room === room));
@@ -1872,7 +1884,7 @@ function weather() {
   const key = S.lat + ',' + S.lon;
   if (!WX.busy && (key !== WX.key || Date.now() - WX.t > 10 * 60000)) {
     WX.busy = true; WX.key = key;
-    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${S.lat}&longitude=${S.lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=6`)
+    fetch(`https://api.open-meteo.com/v1/forecast?latitude=${S.lat}&longitude=${S.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=6`)
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(j => { WX.data = j; WX.err = null; WX.t = Date.now(); })
       .catch(e => { WX.err = 'Wetter nicht erreichbar'; WX.t = Date.now() - 9 * 60000; })
@@ -1980,6 +1992,8 @@ function jrnLegs(j) {
 /* ---------- Kachel-Inhalt ---------- */
 function tileBody(t) {
   const wide = t.size === 'w';
+  const b2 = tileBody2(t, wide); if (b2) return b2;
+  if (t.type === 'speaker' && t.ctrl) { const sc = speakerCtl(t); if (sc) return sc; }
   if (CAT[t.type]) {
     const s = catSummary(t.type, t.room);
     return { on: s.on, warn: s.warn, html: `<div class="kt-h">${ic(CAT[t.type].icon)}<span>${esc(tileName(t))}</span></div>
@@ -1993,7 +2007,7 @@ function tileBody(t) {
   }
   if (t.type === 'clock') {
     const n = now();
-    return { on: false, html: `<div class="kt-clock">${hhmm(n)}</div><div class="kt-x">${n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div>` };
+    return { on: false, html: `<div class="kt-clock ${t.noDate ? 'nodate' : ''}">${hhmm(n)}</div>${t.noDate ? '' : `<div class="kt-date">${n.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div>`}` };
   }
   if (t.type === 'quick') {
     const q = S.quick.find(x => x.id === t.q);
@@ -2077,6 +2091,15 @@ function tileTap(t) {
   if (t.type === 'weather') return openWeather();
   if (t.type === 'transit') return t.stop && (t.mode !== 'route' || t.to) ? openTransit(t) : openTileConfig(t);
   if (t.type === 'calendar') return openCalendar();
+  if (t.type === 'run') { const d = BY[t.dev]; if (d && RUN[d.id]?.state === 'done') { RUN[d.id].state = 'idle'; refresh(); toast('Quittiert'); } else if (d) openDevice(d); else openTileConfig(t); return; }
+  if (t.type === 'climate') return openClimate();
+  if (t.type === 'status') return openStatus();
+  if (t.type === 'air') return openAir(t);
+  if (t.type === 'list') return openList(t);
+  if (t.type === 'sun') return openSun();
+  if (t.type === 'waste') return openWaste();
+  if (t.type === 'cam') { const d = BY[t.dev] || DEV.find(x => x.type === 'camera'); return d ? openDevice(d) : openTileConfig(t); }
+  if (t.type === 'people') return openPeople();
   if (t.type === 'quick') { const q = S.quick.find(x => x.id === t.q); if (q) runQuick(q); else openTileConfig(t); }
 }
 const findTile = id => { for (const p of TP()) { const t = p.tiles.find(x => x.id === id); if (t) return [p, t]; } return [null, null]; };
@@ -2112,7 +2135,7 @@ const findTile = id => { for (const p of TP()) { const t = p.tiles.find(x => x.i
     raf = requestAnimationFrame(follow);
   }
   root.addEventListener('pointerdown', e => {
-    if (e.target.closest('[data-del],[data-size],[data-add]')) return;
+    if (e.target.closest('[data-del],[data-size],[data-add],[data-tc]')) return;
     const el = e.target.closest('.kt[data-tile]'); if (!el) return;
     D = { el, id: el.dataset.tile, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, moved: false, pid: e.pointerId, page: el.closest('.tpage'), st0: 0, tg: null };
   });
@@ -2139,6 +2162,7 @@ const findTile = id => { for (const p of TP()) { const t = p.tiles.find(x => x.i
   root.addEventListener('pointerup', end);
   root.addEventListener('pointercancel', () => { cancelAnimationFrame(raf); if (D) { D.el.classList.remove('drag'); D.el.style.transform = ''; clearMarks(); } D = null; });
   root.addEventListener('click', e => {
+    const tc = e.target.closest('[data-tc]'); if (tc && !tEdit) { tileCtl(tc); return; }
     const del = e.target.closest('[data-del]'), sz = e.target.closest('[data-size]'), add = e.target.closest('[data-add]');
     if (del) { const [p, t] = findTile(del.dataset.del); if (p && confirm(`Kachel „${tileName(t)}“ löschen?`)) { p.tiles.splice(p.tiles.indexOf(t), 1); saveSettings(); renderTiles(); } }
     if (sz) { const [, t] = findTile(sz.dataset.size); if (t) { t.size = t.size === 'w' ? 's' : 'w'; saveSettings(); renderTiles(); } }
@@ -2157,10 +2181,12 @@ function addTile(pi) {
   openSheet(shead('tiles', 'Kachel hinzufügen', 'Was soll die Kachel zeigen?') + `<div class="card">${TILE_TYPES.map(([k, n]) =>
     `<div class="row" data-nt="${k}"><div class="ricon">${ic(CAT[k] ? CAT[k].icon : TILE_IC[k])}</div><div class="rtxt"><b>${n}</b></div><span class="chev">${ic('plus')}</span></div>`).join('')}</div>`,
   r => r.querySelectorAll('[data-nt]').forEach(row => row.onclick = () => {
-    const k = row.dataset.nt, t = { id: 't' + Date.now().toString(36), type: k, size: ['weather', 'transit', 'energy', 'clock', 'calendar'].includes(k) ? 'w' : 's' };
+    const k = row.dataset.nt, t = { id: 't' + Date.now().toString(36), type: k, size: ['weather', 'transit', 'energy', 'clock', 'calendar', 'climate', 'air', 'list', 'waste'].includes(k) ? 'w' : 's' };
+    if (k === 'run') { t.dev = (DEV.find(d => d.id === 'p_wm') || DEV.find(d => d.type === 'plug'))?.id; t.prof = 'wash'; }
+    if (k === 'cam') t.dev = DEV.find(d => d.type === 'camera')?.id;
     if (k === 'quick') t.q = S.quick[0]?.id;
     TP()[pi].tiles.push(t); saveSettings(); renderTiles();
-    if (k === 'transit' || k === 'quick') openTileConfig(t); else closeSheet();
+    if (['transit', 'quick', 'run', 'air'].includes(k)) openTileConfig(t); else closeSheet();
   }));
 }
 function stopSearch(r, inp, box, onPick) {
@@ -2187,6 +2213,13 @@ function openTileConfig(t) {
     <div class="field"><label>Größe</label><select id="tcSize">${opt([['s', 'Klein'], ['w', 'Breit']], t.size || 's')}</select></div>
     ${CAT[t.type] ? `<div class="field"><label>Raum</label><select id="tcRoom">${opt([['', 'Alle Räume'], ...FLOOR.rooms.map(r => [r.id, r.name])], t.room || '')}</select></div>` : ''}
     ${t.type === 'quick' ? `<div class="field"><label>Schnellaktion</label><select id="tcQ">${opt(S.quick.map(q => [q.id, q.name]), t.q || '')}</select></div>` : ''}
+    ${t.type === 'clock' ? `<div class="field"><label>Datum anzeigen</label><label class="tog"><input type="checkbox" id="tcDate" ${t.noDate ? '' : 'checked'}><span></span></label></div>` : ''}
+    ${t.type === 'speaker' ? `<div class="field"><label>Steuerung beim Abspielen</label><label class="tog"><input type="checkbox" id="tcCtrl" ${t.ctrl ? 'checked' : ''}><span></span></label></div>` : ''}
+    ${t.type === 'run' ? `<div class="field"><label>Steckdose</label><select id="tcDev">${opt(DEV.filter(d => d.type === 'plug').map(d => [d.id, d.name + ' · ' + roomName(d.room)]), t.dev || '')}</select></div>
+      <div class="field"><label>Gerät</label><select id="tcProf">${opt(Object.entries(RUN_PROF).map(([k, p]) => [k, p.name]), t.prof || 'wash')}</select></div>
+      ${t.prof === 'custom' ? `<div class="field"><label>Läuft ab (W)</label><input type="number" id="tcOn" value="${runCfg(t).on}"></div><div class="field"><label>Fertig unter (W)</label><input type="number" id="tcOff" value="${runCfg(t).off}"></div><div class="field"><label>… für Minuten</label><input type="number" id="tcMin" value="${runCfg(t).min}"></div>`
+        : `<div class="note">Läuft ab ${runCfg(t).on} W · fertig nach ${runCfg(t).min} Min. unter ${runCfg(t).off} W</div>`}` : ''}
+    ${t.type === 'cam' ? `<div class="field"><label>Kamera</label><select id="tcDev">${opt(DEV.filter(d => d.type === 'camera').map(d => [d.id, d.name]), t.dev || '')}</select></div>` : ''}
     ${t.type === 'transit' ? `<div class="field"><label>Art</label><select id="tcMode">${opt([['dep', 'Abfahrten'], ['route', 'Verbindung zum Ziel']], route ? 'route' : 'dep')}</select></div>` : ''}
   </div>`;
   if (t.type === 'transit') {
@@ -2205,6 +2238,7 @@ function openTileConfig(t) {
       <div class="note">Mit Fußweg werden ${route ? 'Verbindungen' : 'Abfahrten'}, die du nicht mehr schaffst, ausgegraut.</div></div>
     <div class="sectiontitle">Verkehrsmittel</div><div class="card">${PRODS.map(([k, n]) => `<label class="check"><input type="checkbox" data-pr="${k}" ${t.excl && t.excl[k] ? '' : 'checked'}>${lnBadge(n.slice(0, 1), k)}<span>${n}</span></label>`).join('')}</div>`;
   }
+  if (t.type === 'air') h += `<div class="sectiontitle">Pollen in der Kachel</div><div class="card">${POLLEN.map(([k, n]) => `<label class="check"><input type="checkbox" data-pol="${k}" ${(t.pollen || ['birch', 'grass', 'alder']).includes(k) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>`;
   if (t.type === 'weather') h += `<div class="note" style="border:0;padding:0 4px">Standort kommt aus Verwaltung → Standort (${esc(S.ortName)}).</div>`;
   h += `<button class="btn danger" id="tcDel" style="width:100%;margin-top:12px">${ic('trash')} Kachel löschen</button>`;
   openSheet(h, r => {
@@ -2213,6 +2247,12 @@ function openTileConfig(t) {
     $('#tcSize', r).onchange = e => { t.size = e.target.value; sv(); };
     const rm = $('#tcRoom', r); if (rm) rm.onchange = e => { t.room = e.target.value || undefined; sv(); };
     const q = $('#tcQ', r); if (q) q.onchange = e => { t.q = e.target.value; sv(); };
+    const cd = $('#tcDate', r); if (cd) cd.onchange = e => { t.noDate = !e.target.checked || undefined; sv(); };
+    const cc = $('#tcCtrl', r); if (cc) cc.onchange = e => { t.ctrl = e.target.checked || undefined; sv(); };
+    const dv = $('#tcDev', r); if (dv) dv.onchange = e => { t.dev = e.target.value; sv(); };
+    const pf = $('#tcProf', r); if (pf) pf.onchange = e => { t.prof = e.target.value; if (!t.title) t.title = undefined; sv(); openTileConfig(t); };
+    for (const [id, k] of [['tcOn', 'on'], ['tcOff', 'off'], ['tcMin', 'min']]) { const x = $('#' + id, r); if (x) x.onchange = e => { t[k] = +e.target.value; sv(); }; }
+    r.querySelectorAll('[data-pol]').forEach(c => c.onchange = () => { t.pollen = [...r.querySelectorAll('[data-pol]:checked')].map(x => x.dataset.pol); sv(); });
     $('#tcDel', r).onclick = () => { const [p] = findTile(t.id); if (p && confirm('Kachel löschen?')) { p.tiles.splice(p.tiles.indexOf(t), 1); sv(); closeSheet(); } };
     if (t.type === 'transit') {
       $('#tcMode', r).onchange = e => { t.mode = e.target.value; sv(); openTileConfig(t); };
@@ -2455,6 +2495,330 @@ function editEvent(ev, date) {
     };
     const del = $('#evDel', r); if (del) del.onclick = () => { if (!confirm(`„${e.title}“ löschen?`)) return; S.events = EVS().filter(x => x.id !== e.id); saveSettings(); refresh(); back(); };
   });
+}
+
+/* =====================================================================
+   v0.6 – Weitere Kacheln: Gerätelauf, Raumklima, Fenster & Batterien,
+   Luft & Pollen, Liste, Sonne, Müllabfuhr, Kamera, Wer ist zu Hause
+   ===================================================================== */
+
+/* ---------- Gerätelauf (Waschmaschine, Geschirrspüler …) ---------- */
+const RUN_PROF = { wash: { name: 'Waschmaschine', on: 10, off: 5, min: 3 }, dish: { name: 'Geschirrspüler', on: 10, off: 3, min: 15 }, dry: { name: 'Trockner', on: 100, off: 5, min: 5 }, custom: { name: 'Eigene Werte', on: 10, off: 5, min: 5 } };
+const runCfg = t => { const p = RUN_PROF[t.prof || 'wash'] || RUN_PROF.wash; return t.prof === 'custom' ? { on: t.on ?? p.on, off: t.off ?? p.off, min: t.min ?? p.min } : p; };
+const RUN = {};
+const durTxt = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} Min` : `${Math.floor(m / 60)} Std ${m % 60} Min`; };
+function runTick() {
+  const t0 = Date.now();
+  for (const p of (S.tiles?.pages || [])) for (const t of p.tiles) if (t.type === 'run' && t.dev && BY[t.dev]) {
+    const d = BY[t.dev], c = runCfg(t), w = d.st.on ? d.st.w : 0;
+    const r = RUN[d.id] || (RUN[d.id] = { state: 'idle', since: t0, low: null });
+    if (r.state !== 'running' && w >= c.on) { r.state = 'running'; r.since = t0; r.low = null; }
+    else if (r.state === 'running') {
+      if (w < c.off) { r.low = r.low || t0; if (t0 - r.low >= c.min * 60000) { r.state = 'done'; r.doneAt = r.low; log('hint', 'washer', `${t.title || d.name} ist fertig`); toast(`${t.title || d.name} ist fertig`); } }
+      else r.low = null;
+    }
+  }
+}
+
+/* ---------- Raumklima & Lüften ---------- */
+const HUM = { bad: 66, kueche: 54, wohnen: 47, schlafen: 52, kind: 50, diele: 45, hwr: 57 };
+const DTEMP = { kind: 21.2, schlafen: 18.4, kueche: 21.6, diele: 20.4, hwr: 19.3 };
+function climateTick(dt) {
+  for (const k of Object.keys(HUM)) {
+    HUM[k] = clamp(HUM[k] + (Math.random() - 0.5) * 0.25 + ((k === 'bad' ? 55 : 48) - HUM[k]) * 0.0008 * dt, 28, 90);
+    if (k === 'bad' && Math.random() < 0.0015 * dt) HUM.bad = 80; // jemand duscht
+    if (k === 'kueche' && DEV.some(d => d.id === 'p_kaffee' && d.st.w > 500)) HUM.kueche = Math.min(75, HUM.kueche + 0.05 * dt);
+  }
+  for (const k of Object.keys(DTEMP)) DTEMP[k] = Math.round((DTEMP[k] + (Math.random() - 0.5) * 0.03) * 100) / 100;
+}
+const absHum = (T, RH) => 6.112 * Math.exp(17.67 * T / (T + 243.5)) * RH * 2.1674 / (273.15 + T);
+function roomClimate(rid) {
+  const th = DEV.find(d => d.room === rid && d.type === 'thermostat'), m = DEV.find(d => d.room === rid && d.type === 'motion');
+  const t = th ? th.st.cur : m ? m.st.temp : DTEMP[rid];
+  return { t, h: HUM[rid] != null ? Math.round(HUM[rid]) : null };
+}
+function airAdvice(rid) {
+  const C = S.climate, c = roomClimate(rid), wx = WX.data?.current, out = { ...c, lvl: 0, txt: 'Alles gut', rid };
+  if (c.t == null || c.h == null) return out;
+  const rng = C.temps[rid] || [20, 22];
+  const ahIn = absHum(c.t, c.h), ahOut = wx && wx.relative_humidity_2m != null ? absHum(wx.temperature_2m, wx.relative_humidity_2m) : null;
+  const worth = ahOut == null || ahOut < ahIn - 1;
+  const dur = !wx ? 5 : wx.temperature_2m < 5 ? 5 : wx.temperature_2m < 15 ? 10 : 18;
+  if (c.h >= C.urgent) Object.assign(out, worth ? { lvl: 3, txt: `Dringend lüften · ${dur} Min.` } : { lvl: 2, txt: 'Sehr feucht – draußen aber feuchter' });
+  else if (c.h >= C.warn) Object.assign(out, worth ? { lvl: 2, txt: `Lüften empfohlen · ${dur} Min.` } : { lvl: 1, txt: 'Lüften bringt gerade nichts' });
+  else if (c.h < C.dry) Object.assign(out, { lvl: 1, txt: 'Luft zu trocken – nicht lüften' });
+  else if (c.t < rng[0] - 0.5) Object.assign(out, { lvl: 1, txt: `Zu kühl (Ziel ${rng[0]}–${rng[1]} °C)` });
+  else if (c.t > rng[1] + 0.5) Object.assign(out, { lvl: 1, txt: `Zu warm (Ziel ${rng[0]}–${rng[1]} °C)` });
+  out.dur = dur; out.worth = worth; out.ahIn = ahIn; out.ahOut = ahOut;
+  return out;
+}
+const climateRooms = () => FLOOR.rooms.filter(r => !r.outdoor && HUM[r.id] != null);
+
+/* ---------- Luft & Pollen ---------- */
+const POLLEN = [['alder', 'Erle'], ['birch', 'Birke'], ['grass', 'Gräser'], ['mugwort', 'Beifuß'], ['ragweed', 'Ambrosia'], ['olive', 'Olive']];
+let AQ = { data: null, t: 0, err: null, busy: false, key: '' };
+function airq() {
+  const key = S.lat + ',' + S.lon;
+  if (!AQ.busy && (key !== AQ.key || Date.now() - AQ.t > 15 * 60000)) {
+    AQ.busy = true; AQ.key = key;
+    fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${S.lat}&longitude=${S.lon}&current=european_aqi,pm10,pm2_5,nitrogen_dioxide,ozone,${POLLEN.map(p => p[0] + '_pollen').join(',')}&timezone=auto`)
+      .then(r => { if (!r.ok) throw 0; return r.json(); })
+      .then(j => { AQ.data = j; AQ.err = null; AQ.t = Date.now(); })
+      .catch(() => { AQ.err = 'Luftdaten nicht erreichbar'; AQ.t = Date.now() - 13 * 60000; })
+      .finally(() => { AQ.busy = false; refresh(); });
+  }
+  return AQ.data;
+}
+const aqiTxt = v => v == null ? '–' : v <= 20 ? 'Gut' : v <= 40 ? 'Ordentlich' : v <= 60 ? 'Mäßig' : v <= 80 ? 'Schlecht' : v <= 100 ? 'Sehr schlecht' : 'Extrem';
+const aqiCol = v => v == null ? 'var(--muted)' : v <= 20 ? '#1fa971' : v <= 40 ? '#7cc443' : v <= 60 ? '#e6b800' : v <= 80 ? '#f07c1a' : '#e0313a';
+const polTxt = v => v == null ? '–' : v < 1 ? 'keine' : v <= 10 ? 'gering' : v <= 50 ? 'mittel' : 'hoch';
+const polCol = v => v == null || v < 1 ? 'var(--muted)' : v <= 10 ? '#7cc443' : v <= 50 ? '#e6b800' : '#e0313a';
+
+/* ---------- Sonne ---------- */
+function sunTimes(day) {
+  const base = new Date(day.getFullYear(), day.getMonth(), day.getDate()); let rise = null, set = null, prev = null;
+  for (let m = 0; m <= 1440; m += 2) {
+    const t = new Date(base.getTime() + m * 60000), e = sunElev(t, S.lat, S.lon) + 0.833;
+    if (prev != null) { if (prev < 0 && e >= 0) rise = t; if (prev >= 0 && e < 0) set = t; }
+    prev = e;
+  }
+  return { rise, set };
+}
+
+/* ---------- Müllabfuhr ---------- */
+const WTYPES = [['rest', 'Restmüll', '#5f646b'], ['gelb', 'Gelbe Tonne', '#f2c200'], ['pappe', 'Pappe', '#2f6fd6'], ['bio', 'Bio', '#8a5a2b']];
+const wName = k => (WTYPES.find(w => w[0] === k) || [, k])[1];
+const wCol = k => (WTYPES.find(w => w[0] === k) || [, , '#888'])[2];
+function wastePickups(days = 70) {
+  const W = S.waste, map = {}, t0 = new Date(), today = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate());
+  const add = (d, k) => { const key = ymd(d); (map[key] = map[key] || new Set()).add(k); };
+  for (const r of W.rules || []) {
+    if (!r.every || !r.start) continue;
+    const s = pymd(r.start), step = r.every * 7 * 86400000;
+    let n = Math.max(0, Math.ceil((today - s) / step));
+    for (let d = new Date(s.getTime() + n * step); d - today < days * 86400000; n++, d = new Date(s.getTime() + n * step)) add(new Date(d.getFullYear(), d.getMonth(), d.getDate() + (d.getHours() > 12 ? 1 : 0)), r.type);
+  }
+  for (const e of W.ics || []) { const d = pymd(e.date); if (d >= today && d - today < days * 86400000) add(d, e.type); }
+  return Object.keys(map).sort().map(k => ({ date: pymd(k), types: [...map[k]] }));
+}
+function dayWord(d) {
+  const t0 = new Date(), td = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate()), diff = Math.round((d - td) / 86400000);
+  return diff === 0 ? 'Heute' : diff === 1 ? 'Morgen' : d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
+}
+const wDots = types => types.map(k => `<i class="wdot" style="background:${wCol(k)}"></i>`).join('');
+function wasteTick() {
+  const W = S.waste; if (!W) return;
+  const n = new Date(), tm = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1);
+  const p = wastePickups(3).find(x => ymd(x.date) === ymd(tm)); if (!p) return;
+  const key = 'waste|' + ymd(tm);
+  if (FIRED[key] || n < at(n, W.remind || '18:00')) return;
+  FIRED[key] = Date.now(); try { localStorage.setItem(FIRED_LS, JSON.stringify(FIRED)); } catch (e) {}
+  const txt = `Morgen Abholung: ${p.types.map(wName).join(' + ')} – Tonnen rausstellen`;
+  log('hint', 'trash', txt); toast(txt);
+}
+function parseIcs(txt) {
+  const lines = txt.replace(/\r?\n[ \t]/g, '').split(/\r?\n/), out = []; let ev = null;
+  const typeOf = s => { s = s.toLowerCase(); return /bio/.test(s) ? 'bio' : /papier|pappe|ppk/.test(s) ? 'pappe' : /gelb|wertstoff|verpack/.test(s) ? 'gelb' : /rest|hausm/.test(s) ? 'rest' : null; };
+  for (const l of lines) {
+    if (l === 'BEGIN:VEVENT') ev = {};
+    else if (l === 'END:VEVENT') { if (ev && ev.date && ev.type) out.push(ev); ev = null; }
+    else if (ev && l.startsWith('DTSTART')) { const m = l.match(/:(\d{4})(\d{2})(\d{2})/); if (m) ev.date = `${m[1]}-${m[2]}-${m[3]}`; }
+    else if (ev && l.startsWith('SUMMARY')) { ev.title = l.split(':').slice(1).join(':'); ev.type = typeOf(ev.title); }
+  }
+  return out;
+}
+
+/* ---------- Wer ist zu Hause ---------- */
+const initials = n => String(n || '?').trim().split(/\s+/).map(x => x[0]).join('').slice(0, 2).toUpperCase();
+const PCOLS = ['#2f7cf6', '#e0478f', '#17a673', '#f08c2e', '#7c5cff', '#d6453d', '#0aa5b8', '#8a5a2b'];
+
+/* ---------- Kachel-Inhalte der neuen Typen ---------- */
+function tileBody2(t, wide) {
+  if (t.type === 'run') {
+    const d = BY[t.dev]; if (!d) return { html: `<div class="kt-h">${ic('washer')}<span>Gerätelauf</span></div><div class="kt-x">Steckdose wählen – im Bearbeiten-Modus antippen</div>` };
+    const r = RUN[d.id] || { state: 'idle' }, n = Date.now();
+    const v = r.state === 'running' ? 'läuft' : r.state === 'done' ? 'fertig' : 'aus';
+    const s = r.state === 'running' ? `seit ${durTxt(n - r.since)} · ${fmtW(d.st.w)}` : r.state === 'done' ? `seit ${durTxt(n - r.doneAt)} · antippen zum Quittieren` : 'bereit';
+    return { on: r.state === 'running', warn: r.state === 'done', html: `<div class="kt-h">${ic('washer')}<span>${esc(t.title || RUN_PROF[t.prof || 'wash'].name)}</span></div><div class="kt-v">${v}<small>${esc(s)}</small></div>` };
+  }
+  if (t.type === 'climate') {
+    weather();
+    const list = climateRooms().map(r => airAdvice(r.id)).sort((a, b) => b.lvl - a.lvl);
+    const need = list.filter(a => a.lvl >= 2);
+    const head = `<div class="kt-h">${ic('drop')}<span>${esc(tileName(t))}</span></div>`;
+    if (!wide) return { on: false, warn: need.length > 0, html: head + `<div class="kt-v">${need.length ? need.length : '✓'}<small>${need.length ? (need.length === 1 ? 'Raum lüften' : 'Räume lüften') : 'Alles gut'}</small></div>` };
+    return { warn: need.length > 0, html: head + `<div class="clist">${list.slice(0, 3).map(a => `<div class="cl lv${a.lvl}"><b>${esc(roomName(a.rid))}</b><span>${fmt1(a.t)}° · ${a.h} %</span><em>${esc(a.txt)}</em></div>`).join('')}</div>` };
+  }
+  if (t.type === 'status') {
+    const open = DEV.filter(d => d.type === 'contact' && d.st.open), low = DEV.filter(d => d.st.bat != null && d.st.bat < (S.batWarn || 20));
+    const ok = !open.length && !low.length;
+    return { on: ok, warn: !ok, html: `<div class="kt-h">${ic('shield')}<span>${esc(tileName(t))}</span></div>
+      <div class="kt-v">${ok ? '✓' : open.length + low.length}<small>${ok ? 'Alles zu · Akkus ok' : [open.length ? open.length + ' offen' : '', low.length ? low.length + ' Akku schwach' : ''].filter(Boolean).join(' · ')}</small></div>
+      ${wide && !ok ? `<div class="kt-x">${esc([...open.map(d => d.name + ' ' + roomName(d.room)), ...low.map(d => d.name + ' ' + roomName(d.room) + ' ' + d.st.bat + ' %')].join(', '))}</div>` : ''}` };
+  }
+  if (t.type === 'air') {
+    const j = airq(), head = `<div class="kt-h">${ic('leaf')}<span>${esc(tileName(t))}</span></div>`;
+    if (!j) return { html: head + `<div class="kt-x">${AQ.err ? esc(AQ.err) : 'Lädt …'}</div>` };
+    const c = j.current, sel = t.pollen || ['birch', 'grass', 'alder'];
+    return { html: head + `<div class="kt-v" style="color:${aqiCol(c.european_aqi)}">${Math.round(c.european_aqi ?? 0)}<small>Luft: ${aqiTxt(c.european_aqi)}</small></div>
+      <div class="pol">${sel.slice(0, wide ? 6 : 2).map(k => `<span><i style="background:${polCol(c[k + '_pollen'])}"></i>${esc(POLLEN.find(p => p[0] === k)?.[1] || k)}${wide ? ' ' + polTxt(c[k + '_pollen']) : ''}</span>`).join('')}</div>` };
+  }
+  if (t.type === 'list') {
+    const L = (S.lists = S.lists || {})[t.id] || [], open = L.filter(x => !x.done);
+    return { html: `<div class="kt-h">${ic('list')}<span>${esc(t.title || 'Einkaufsliste')}</span></div>
+      ${wide ? `<div class="kl">${open.slice(0, 4).map(x => `<span>${esc(x.text)}</span>`).join('') || '<em>Liste ist leer</em>'}${open.length > 4 ? `<em>+ ${open.length - 4} weitere</em>` : ''}</div>` : `<div class="kt-v">${open.length}<small>offen</small></div>`}` };
+  }
+  if (t.type === 'sun') {
+    const n = now(), a = sunTimes(n), b = sunTimes(new Date(n.getTime() + 86400000));
+    const next = a.rise && n < a.rise ? ['Aufgang', a.rise] : a.set && n < a.set ? ['Untergang', a.set] : ['Aufgang', b.rise];
+    const len = a.rise && a.set ? durTxt(a.set - a.rise) : '–';
+    return { html: `<div class="kt-h">${ic('sunrise')}<span>${esc(tileName(t))}</span></div>
+      <div class="kt-v">${next[1] ? hhmm(next[1]) : '–'}<small>${next[0]} · in ${next[1] ? durTxt(next[1] - n) : '–'}</small></div>
+      ${wide ? `<div class="kt-x">${ic('sunrise')} ${a.rise ? hhmm(a.rise) : '–'} &nbsp; ${ic('moon')} ${a.set ? hhmm(a.set) : '–'} &nbsp; Tag ${len}</div>` : ''}` };
+  }
+  if (t.type === 'waste') {
+    const ps = wastePickups(), head = `<div class="kt-h">${ic('trash')}<span>${esc(tileName(t))}</span></div>`;
+    if (!ps.length) return { html: head + `<div class="kt-x">Keine Termine – in Verwaltung → Müllabfuhr eintragen</div>` };
+    const p = ps[0], soon = Math.round((p.date - new Date(new Date().toDateString())) / 86400000) <= 1;
+    return { warn: soon, html: head + `<div class="kt-v">${dayWord(p.date)}<small>${wDots(p.types)} ${esc(p.types.map(wName).join(' + '))}</small></div>
+      ${wide ? `<div class="kt-x wn">${ps.slice(1, 4).map(x => `${dayWord(x.date)} ${wDots(x.types)}`).join(' &nbsp; ')}</div>` : ''}` };
+  }
+  if (t.type === 'cam') {
+    const d = BY[t.dev] || DEV.find(x => x.type === 'camera');
+    return { html: `<div class="kt-cam"><span>${ic('camera')}</span><b>${esc(t.title || d?.name || 'Kamera')}</b><em>${d?.st.last ? 'Ereignis ' + hhmm(d.st.last) : 'Bild kommt mit Home Assistant'}</em></div>` };
+  }
+  if (t.type === 'people') {
+    const P = S.people || [], home = P.filter(p => p.home);
+    return { on: home.length > 0, html: `<div class="kt-h">${ic('users')}<span>${esc(tileName(t))}</span></div>
+      ${P.length ? `<div class="kt-v">${home.length}<small>von ${P.length} zu Hause</small></div><div class="avs">${P.map(p => `<i class="${p.home ? '' : 'away'}" style="background:${p.color}">${esc(initials(p.name))}</i>`).join('')}</div>` : '<div class="kt-x">Personen in der Verwaltung anlegen</div>'}` };
+  }
+  return null;
+}
+function speakerCtl(t) { // Lautsprecher-Kachel mit Steuerung
+  const p = catDevs('speaker', t.room).find(d => d.st.playing); if (!p) return null;
+  const tr = trackOf(p.st);
+  return { on: true, html: `<div class="kt-h">${ic(devIcon(p))}<span>${esc(p.name)} · ${esc(roomName(p.room))}</span></div>
+    <div class="kt-np"><b>${esc(tr[0])}</b><span>${esc(tr[1])} · ${p.st.vol} %</span></div>
+    <div class="kt-tc"><button data-tc="prev" data-d="${p.id}">${ic('prev')}</button><button data-tc="pp" data-d="${p.id}">${ic('pause')}</button><button data-tc="next" data-d="${p.id}">${ic('next')}</button></div>` };
+}
+function tileCtl(btn) {
+  const d = BY[btn.dataset.d]; if (!d) return;
+  const lead = d.st.group && BY[d.st.group] ? BY[d.st.group] : d;
+  if (btn.dataset.tc === 'pp') setDev(d.id, { playing: !d.st.playing });
+  else setDev(d.id, { idx: Math.max(0, (lead.st.idx || 0) + (btn.dataset.tc === 'next' ? 1 : -1)), pos: 0 }, true);
+}
+
+/* ---------- Fenster der neuen Typen ---------- */
+function openClimate() {
+  const draw = () => {
+    const el = $('#clBody'); if (!el) return; weather();
+    const wx = WX.data?.current;
+    const html = `${wx ? `<div class="ctl"><div class="ctlrow"><b>Draußen</b><span>${fmt1(wx.temperature_2m)} °C · ${wx.relative_humidity_2m ?? '–'} %</span></div></div>` : ''}
+      <div class="card">${climateRooms().map(r => airAdvice(r.id)).sort((a, b) => b.lvl - a.lvl).map(a => `<div class="row cl lv${a.lvl}"><div class="ricon ${a.lvl >= 2 ? 'on' : ''}">${ic(a.lvl >= 2 ? 'wind' : 'drop')}</div>
+        <div class="rtxt"><b>${esc(roomName(a.rid))}</b><span>${esc(a.txt)}</span></div><b>${fmt1(a.t)}°<br><small>${a.h} %</small></b></div>`).join('')}</div>
+      <div class="sub">Lüften lohnt nur, wenn draußen absolut weniger Feuchte in der Luft ist als drinnen. Luftfeuchte innen sind Demo-Werte, bis Sensoren dafür eingebunden sind. Grenzwerte: Verwaltung → Raumklima.</div>`;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; }
+  };
+  openSheet(shead('drop', 'Raumklima', 'Lüftungsempfehlung') + '<div id="clBody"></div>', null, draw);
+}
+function openStatus() {
+  const draw = () => {
+    const el = $('#stBody'); if (!el) return;
+    const cs = DEV.filter(d => d.type === 'contact'), bs = DEV.filter(d => d.st.bat != null).sort((a, b) => a.st.bat - b.st.bat);
+    const html = `<div class="sectiontitle">Fenster & Türen</div><div class="card">${cs.length ? cs.map(d => `<div class="row" data-dev="${d.id}"><div class="ricon ${d.st.open ? 'on' : ''}">${ic('contact')}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)} · ${d.st.open ? 'offen' : 'zu'}</span></div></div>`).join('') : '<div class="note" style="border:0">Noch keine Kontakte angelegt.</div>'}</div>
+      <div class="sectiontitle">Batterien</div><div class="card">${bs.map(d => `<div class="row" data-dev="${d.id}"><div class="ricon">${ic(devIcon(d))}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)}</span><div class="bar"><i style="width:${d.st.bat}%;background:${d.st.bat < (S.batWarn || 20) ? 'var(--warn)' : 'var(--ok)'}"></i></div></div><b>${d.st.bat} %</b></div>`).join('')}</div>`;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; el.querySelectorAll('[data-dev]').forEach(r => r.onclick = () => openDevice(BY[r.dataset.dev])); }
+  };
+  openSheet(shead('shield', 'Fenster & Batterien', `Warnung unter ${S.batWarn || 20} %`) + '<div id="stBody"></div>', null, draw);
+}
+function openAir(t) {
+  const draw = () => {
+    const el = $('#aqBody'); if (!el) return; const j = airq();
+    if (!j) { el.innerHTML = `<div class="sub">${AQ.err ? esc(AQ.err) : 'Lädt …'}</div>`; return; }
+    const c = j.current;
+    const html = `<div class="ctl"><div class="ctlrow"><b>Luftqualität</b><b style="color:${aqiCol(c.european_aqi)}">${Math.round(c.european_aqi ?? 0)} · ${aqiTxt(c.european_aqi)}</b></div>
+      <div class="sub" style="margin-top:6px">Feinstaub PM2,5 ${fmt1(c.pm2_5 ?? 0)} · PM10 ${fmt1(c.pm10 ?? 0)} · NO₂ ${Math.round(c.nitrogen_dioxide ?? 0)} · Ozon ${Math.round(c.ozone ?? 0)} µg/m³</div></div>
+      <div class="sectiontitle">Pollen</div><div class="card">${POLLEN.map(([k, n]) => `<div class="row"><div class="ricon" style="color:${polCol(c[k + '_pollen'])}">${ic('leaf')}</div><div class="rtxt"><b>${n}</b><span>${fmt1(c[k + '_pollen'] ?? 0)} Körner/m³</span></div><b style="color:${polCol(c[k + '_pollen'])}">${polTxt(c[k + '_pollen'])}</b></div>`).join('')}</div>
+      <div class="sub" style="text-align:center">Daten: Open-Meteo · ${esc(S.ortName)}</div>`;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; }
+  };
+  openSheet(shead('leaf', 'Luft & Pollen', S.ortName) + '<div id="aqBody"></div>', null, draw);
+}
+function openList(t) {
+  const L = () => ((S.lists = S.lists || {})[t.id] = S.lists[t.id] || []);
+  const draw = () => {
+    const el = $('#liBody'); if (!el) return;
+    el.innerHTML = `<div class="liadd"><input type="text" id="liIn" placeholder="Neuer Eintrag …"><button class="btn primary" id="liAdd">${ic('plus')}</button></div>
+      <div class="card">${L().map(x => `<label class="check li ${x.done ? 'done' : ''}"><input type="checkbox" data-li="${x.id}" ${x.done ? 'checked' : ''}><span>${esc(x.text)}</span><button data-lx="${x.id}">${ic('x')}</button></label>`).join('') || '<div class="note" style="border:0">Noch nichts auf der Liste.</div>'}</div>
+      ${L().some(x => x.done) ? '<button class="btn" id="liClr" style="width:100%">Erledigte löschen</button>' : ''}`;
+    const add = () => { const v = $('#liIn').value.trim(); if (!v) return; L().push({ id: 'i' + Date.now().toString(36), text: v, done: false }); saveSettings(); draw(); refresh(); $('#liIn').focus(); };
+    $('#liAdd').onclick = add; $('#liIn').onkeydown = e => { if (e.key === 'Enter') add(); };
+    el.querySelectorAll('[data-li]').forEach(c => c.onchange = () => { const x = L().find(i => i.id === c.dataset.li); x.done = c.checked; saveSettings(); draw(); refresh(); });
+    el.querySelectorAll('[data-lx]').forEach(b => b.onclick = e => { e.preventDefault(); S.lists[t.id] = L().filter(i => i.id !== b.dataset.lx); saveSettings(); draw(); refresh(); });
+    const clr = $('#liClr'); if (clr) clr.onclick = () => { S.lists[t.id] = L().filter(i => !i.done); saveSettings(); draw(); refresh(); };
+  };
+  openSheet(shead('list', t.title || 'Einkaufsliste', 'Für alle gleich') + '<div id="liBody"></div>', () => draw());
+}
+function openSun() {
+  const n = now(), rows = [0, 1, 2, 3, 4, 5, 6].map(i => { const d = new Date(n.getFullYear(), n.getMonth(), n.getDate() + i), s = sunTimes(d); return { d, ...s }; });
+  openSheet(shead('sunrise', 'Sonne', S.ortName) + `<div class="card">${rows.map(r => `<div class="row"><div class="rtxt"><b>${dayWord(r.d)}</b><span>Tag ${r.rise && r.set ? durTxt(r.set - r.rise) : '–'}</span></div><span>${ic('sunrise')} ${r.rise ? hhmm(r.rise) : '–'} &nbsp; ${ic('moon')} ${r.set ? hhmm(r.set) : '–'}</span></div>`).join('')}</div>`);
+}
+function openWaste() {
+  const ps = wastePickups(120).slice(0, 14);
+  openSheet(shead('trash', 'Müllabfuhr', `Erinnerung am Vortag ${S.waste.remind || '18:00'}`) + `<div class="card">${ps.map(p => `<div class="row"><div class="rtxt"><b>${dayWord(p.date)}</b><span>${p.date.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</span></div><span class="wlist">${p.types.map(k => `<em style="background:${wCol(k)}">${esc(wName(k))}</em>`).join('')}</span></div>`).join('') || '<div class="note" style="border:0">Keine Termine. In Verwaltung → Müllabfuhr eintragen oder BSR-Kalender importieren.</div>'}</div>
+    <button class="btn" id="wCfg" style="width:100%">Einstellungen</button>`, r => $('#wCfg', r).onclick = () => { closeSheet(); showTab('v-admin'); setTimeout(() => $('#admWaste')?.scrollIntoView({ behavior: 'smooth' }), 150); });
+}
+function openPeople() {
+  const draw = () => {
+    const el = $('#peBody'); if (!el) return; const P = S.people || [];
+    el.innerHTML = `<div class="card">${P.map(p => `<div class="row"><div class="ricon av" style="background:${p.color}">${esc(initials(p.name))}</div><div class="rtxt"><b>${esc(p.name)}</b><span>${p.home ? 'zu Hause' : 'unterwegs'}</span></div><label class="tog"><input type="checkbox" data-ph="${p.id}" ${p.home ? 'checked' : ''}><span></span></label></div>`).join('') || '<div class="note" style="border:0">Noch keine Personen – in der Verwaltung anlegen.</div>'}</div>
+      <div class="sub">Vorerst von Hand umschalten. Mit Home Assistant kommt der Status automatisch über die Handys.</div>`;
+    el.querySelectorAll('[data-ph]').forEach(c => c.onchange = () => { const p = S.people.find(x => x.id === c.dataset.ph); p.home = c.checked; saveSettings(); log('motion', 'users', `${p.name} ${p.home ? 'ist zu Hause' : 'ist unterwegs'}`); draw(); refresh(); });
+  };
+  openSheet(shead('users', 'Wer ist zu Hause', '') + '<div id="peBody"></div>', () => draw());
+}
+
+/* ---------- Verwaltung: Raumklima, Müll, Personen ---------- */
+function adminExtra() {
+  const C = S.climate, W = S.waste, P = S.people || [];
+  const num = (id, v, w = 60) => `<input type="number" id="${id}" value="${v}" style="max-width:${w}px">`;
+  return `<div class="sectiontitle">Raumklima & Lüften</div><div class="card">
+    <div class="field"><label>Luftfeuchte gut bis (%)</label>${num('ckOk', C.ok)}</div>
+    <div class="field"><label>Lüften empfohlen ab (%)</label>${num('ckWarn', C.warn)}</div>
+    <div class="field"><label>Dringend ab (%)</label>${num('ckUrg', C.urgent)}</div>
+    <div class="field"><label>Zu trocken unter (%)</label>${num('ckDry', C.dry)}</div>
+    ${climateRooms().map(r => `<div class="field"><label>${esc(r.name)} (°C von–bis)</label>${num('ckt_' + r.id + '_0', (C.temps[r.id] || [20, 22])[0], 52)}${num('ckt_' + r.id + '_1', (C.temps[r.id] || [20, 22])[1], 52)}</div>`).join('')}
+    <div class="note">Stoßlüften: unter 5 °C außen 5 Min., bis 15 °C 10 Min., darüber 18 Min.</div></div>
+  <div class="sectiontitle">Batterien</div><div class="card"><div class="field"><label>Warnung unter (%)</label>${num('bWarn', S.batWarn || 20)}</div></div>
+  <div class="sectiontitle" id="admWaste">Müllabfuhr</div><div class="card">
+    ${WTYPES.map(([k, n, col]) => { const r = (W.rules || []).find(x => x.type === k) || {}; return `<div class="field"><label><i class="wdot" style="background:${col}"></i> ${n}</label><select data-we="${k}">${opt([['0', 'aus'], ['1', 'jede Woche'], ['2', 'alle 2 Wo.'], ['3', 'alle 3 Wo.'], ['4', 'alle 4 Wo.']], String(r.every || 0))}</select><input type="date" data-ws="${k}" value="${r.start || ''}"></div>`; }).join('')}
+    <div class="note">Rhythmus: Datum einer Abholung eintragen, von da an wird weitergezählt.</div>
+    <div class="field"><label>Erinnerung am Vortag um</label><input type="time" id="wRem" value="${W.remind || '18:00'}"></div>
+    <div class="row" id="wImp"><div class="ricon">${ic('upload')}</div><div class="rtxt"><b>BSR-Kalender importieren (.ics)</b><span>${(W.ics || []).length} importierte Termine</span></div></div>
+    <input type="file" id="wImpFile" accept=".ics,text/calendar" class="hidden">
+    ${(W.ics || []).length ? '<div class="field"><button class="btn danger" id="wClr" style="width:100%">Importierte Termine löschen</button></div>' : ''}</div>
+  <div class="sectiontitle">Personen (Wer ist zu Hause)</div><div class="card">
+    ${P.map(p => `<div class="row"><div class="ricon av" style="background:${p.color}">${esc(initials(p.name))}</div><div class="rtxt"><b>${esc(p.name)}</b></div><button class="btn danger" data-pd="${p.id}" style="flex:none;padding:6px 10px">${ic('trash')}</button></div>`).join('')}
+    <div class="field"><input type="text" id="pName" placeholder="Name" style="max-width:none;text-align:left;flex:1"><button class="btn primary" id="pAdd" style="flex:none;padding:8px 12px">${ic('plus')}</button></div></div>`;
+}
+function bindAdminExtra(el, save) {
+  const C = S.climate, W = S.waste;
+  const n = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(+i.value); saveSettings(); refresh(); }; };
+  n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v);
+  for (const r of climateRooms()) for (const k of [0, 1]) n(`ckt_${r.id}_${k}`, v => { C.temps[r.id] = C.temps[r.id] || [20, 22]; C.temps[r.id][k] = v; });
+  const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
+  el.querySelectorAll('[data-we]').forEach(s => s.onchange = () => { rule(s.dataset.we).every = +s.value; saveSettings(); refresh(); });
+  el.querySelectorAll('[data-ws]').forEach(s => s.onchange = () => { rule(s.dataset.ws).start = s.value; saveSettings(); refresh(); });
+  $('#wRem', el).onchange = e => { W.remind = e.target.value || '18:00'; saveSettings(); };
+  $('#wImp', el).onclick = () => $('#wImpFile', el).click();
+  $('#wImpFile', el).onchange = e => {
+    const f = e.target.files[0]; if (!f) return; const fr = new FileReader();
+    fr.onload = () => { const evs = parseIcs(fr.result); if (!evs.length) return toast('Keine Abfuhrtermine erkannt'); W.ics = evs.map(x => ({ date: x.date, type: x.type })); saveSettings(); refresh(); renderAdmin(); toast(`${evs.length} Termine importiert`); };
+    fr.readAsText(f); e.target.value = '';
+  };
+  const clr = $('#wClr', el); if (clr) clr.onclick = () => { if (confirm('Importierte Abfuhrtermine löschen?')) { W.ics = []; saveSettings(); refresh(); renderAdmin(); } };
+  $('#pAdd', el).onclick = () => { const v = $('#pName', el).value.trim(); if (!v) return; S.people = S.people || []; S.people.push({ id: 'u' + Date.now().toString(36), name: v, color: PCOLS[S.people.length % PCOLS.length], home: true }); saveSettings(); refresh(); renderAdmin(); };
+  el.querySelectorAll('[data-pd]').forEach(b => b.onclick = () => { const p = S.people.find(x => x.id === b.dataset.pd); if (p && confirm(`${p.name} entfernen?`)) { S.people = S.people.filter(x => x !== p); saveSettings(); refresh(); renderAdmin(); } });
 }
 
 /* ---------------- Start ---------------- */
