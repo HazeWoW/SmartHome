@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.3';
+const VERSION = '0.4';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -410,13 +410,14 @@ function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (
     const x1 = Math.min(w.a[0], w.b[0]) - (horiz ? 0 : h), x2 = Math.max(w.a[0], w.b[0]) + (horiz ? 0 : h);
     const y1 = Math.min(w.a[1], w.b[1]) - (horiz ? h : 0), y2 = Math.max(w.a[1], w.b[1]) + (horiz ? h : 0);
     const mx = (w.a[0] + w.b[0]) / 2, my = (w.a[1] + w.b[1]) / 2;
-    const zone = zoneAt(mx + (horiz ? 0 : -0.3), my + (horiz ? -0.3 : 0)) || zoneAt(mx + (horiz ? 0 : 0.3), my + (horiz ? 0.3 : 0));
+    const rIn = roomAt(mx + (horiz ? 0 : -0.3), my + (horiz ? -0.3 : 0)) || roomAt(mx + (horiz ? 0 : 0.3), my + (horiz ? 0.3 : 0));
+    const zone = rIn?.zone, room = rIn?.id;
     const kind = w.kind || 'wall';
-    if (kind === 'wall') addBox(x1, y1, x2, y2, 0, WALL_H, '#ece7df', { wall: true, zone });
+    if (kind === 'wall') addBox(x1, y1, x2, y2, 0, WALL_H, '#ece7df', { wall: true, zone, room, full: true });
     else if (kind === 'railing') addBox(x1, y1, x2, y2, 0, 0.55, '#9fb4c4', { glass: true, rail: true, zone: 'aussen' });
     else {
       const sill = kind === 'glassdoor' ? 0 : 0.55;
-      if (sill > 0) addBox(x1, y1, x2, y2, 0, sill, '#ece7df', { wall: true, zone });
+      if (sill > 0) addBox(x1, y1, x2, y2, 0, sill, '#ece7df', { wall: true, zone, room });
       addBox(x1 + (horiz ? 0 : h * 0.6), y1 + (horiz ? h * 0.6 : 0), x2 - (horiz ? 0 : h * 0.6), y2 - (horiz ? h * 0.6 : 0), sill, WALL_H, '#a8cde6', { glass: true, win: w.id, sill, zone });
       addBox(x1, y1, x2, y2, sill, WALL_H, '#8d939c', { rollo: w.id, sill, zone });
     }
@@ -455,19 +456,50 @@ const THEMES = {
   },
   cyber: {
     name: 'Cyberpunk',
-    amb: [0.5, 0.72], night: [10, 6, 24], nightK: 0.25,
-    sky: { dayTop: [32, 35, 45], dayBot: [44, 46, 58], nightTop: [5, 6, 11], nightBot: [16, 8, 28], dusk: [90, 20, 80] },
-    wall: [26, 30, 42], rail: [0, 229, 255], rollo: [40, 30, 60], slab: [10, 12, 20],
-    floor: rm => rm.outdoor ? [16, 18, 28] : [20, 22, 33],
-    furn: c => mixC(c, [34, 36, 52], 0.82),
-    glass: () => [0, 200, 255], glassA: 0.22,
-    door: [255, 43, 214], door2: [0, 229, 255], lines: [255, 43, 214], tiles: false, planks: false, grid: true,
-    lamp: c => { const m = Math.max(...c); return c.map(v => clamp((v / m) ** 2.2 * 255, 0, 255)); }, glow: 1.35,
-    sun: [150, 230, 255], heat: '#ff9f1c', flash: '#ff2bd6',
-    edges: { wall: [0, 229, 255], furn: [255, 43, 214], glass: [0, 229, 255], rollo: [245, 255, 59] },
+    amb: [0.42, 0.62], night: [8, 6, 18], nightK: 0.25,
+    sky: { dayTop: [28, 30, 38], dayBot: [44, 36, 50], nightTop: [4, 5, 9], nightBot: [26, 8, 30], dusk: [120, 30, 60] },
+    wall: [40, 42, 52], rail: [2, 215, 242], rollo: [30, 30, 40], slab: [12, 12, 18],
+    floor: rm => rm.outdoor ? [22, 22, 30] : [18, 19, 27],
+    furn: c => mixC(c, [30, 31, 42], 0.86),
+    glass: () => [2, 180, 230], glassA: 0.2,
+    door: [60, 50, 20], door2: [34, 36, 48], lines: [0, 0, 0], tiles: false, planks: false, grid: false,
+    lamp: c => { const m = Math.max(...c); return c.map(v => clamp((v / m) ** 2.2 * 255, 0, 255)); }, glow: 1.4,
+    sun: [150, 230, 255], heat: '#ff9f1c', flash: '#ff003c', edges: null, strip: true, wet: true,
   },
 };
 let T = THEMES.modern;
+const NEON = { wohnen: '#ff2a6d', kueche: '#fcee0a', bad: '#02d7f2', schlafen: '#b84dff', kind: '#ff2bd6', diele: '#39ff88', hwr: '#ff9f1c', terrasse: '#02d7f2' };
+const neonOf = id => NEON[id] || '#02d7f2';
+const FLK = {};
+function flick(id, t) { // Leuchtreklame: ab und zu kurzes Flackern
+  let f = FLK[id]; if (!f) f = FLK[id] = { next: t + 1500 + Math.random() * 9000, until: 0 };
+  if (t > f.next) { f.until = t + 220 + Math.random() * 500; f.next = t + 4000 + Math.random() * 15000; }
+  if (t < f.until) return Math.sin(t * 0.11 + id.length * 3) > -0.1 ? 1 : 0.12 + Math.random() * 0.2;
+  return 1;
+}
+let RAIN = [], rainT = 0;
+function drawRain(tnow) {
+  const dt = Math.min(0.05, (tnow - (rainT || tnow)) / 1000); rainT = tnow;
+  const want = Math.round(W * H / 2600);
+  while (RAIN.length < want) RAIN.push({ x: Math.random() * W * 1.2, y: Math.random() * H, l: 8 + Math.random() * 14, v: 520 + Math.random() * 380 });
+  RAIN.length = want;
+  ctx.save(); ctx.strokeStyle = 'rgba(190,225,255,.22)'; ctx.lineWidth = 1; ctx.beginPath();
+  for (const d of RAIN) {
+    d.y += d.v * dt; d.x -= d.v * dt * 0.18;
+    if (d.y > H) { d.y = -20; d.x = Math.random() * W * 1.2; }
+    ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + d.l * 0.18, d.y - d.l);
+  }
+  ctx.stroke(); ctx.restore();
+}
+function tube(pts, col, a) {
+  ctx.save(); ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]);
+  const w = clamp(view.scale / 30, 0.7, 2.2);
+  ctx.strokeStyle = rgb(col, 0.16 * a); ctx.lineWidth = 9 * w; ctx.stroke();
+  ctx.strokeStyle = rgb(col, 0.55 * a); ctx.lineWidth = 3.6 * w; ctx.stroke();
+  ctx.strokeStyle = rgb(mixC(col, [255, 255, 255], 0.65), 0.95 * a); ctx.lineWidth = 1.3 * w; ctx.stroke();
+  ctx.restore();
+}
 
 /* Licht */
 function lightsOn() {
@@ -536,6 +568,11 @@ function drawBox(b, L, override) {
   poly([projR(X2, Y1, z1), projR(X2, Y2, z1), projR(X2, Y2, z2), projR(X2, Y1, z2)], c(fx));
   poly([projR(X1, Y2, z1), projR(X2, Y2, z1), projR(X2, Y2, z2), projR(X1, Y2, z2)], c(fy));
   poly([projR(X1, Y1, z2), projR(X2, Y1, z2), projR(X2, Y2, z2), projR(X1, Y2, z2)], c(top));
+  if (T.strip && b.wall && b.full) {
+    const [x1, y1, x2, y2] = b.r, z = z2 + 0.01;
+    const pts = b.horiz ? [proj(x1, (y1 + y2) / 2, z), proj(x2, (y1 + y2) / 2, z)] : [proj((x1 + x2) / 2, y1, z), proj((x1 + x2) / 2, y2, z)];
+    tube(pts, hex(neonOf(b.room)), flick(b.room || 'x', performance.now()));
+  }
   if (T.edges) {
     const ec = b.wall ? T.edges.wall : b.rollo ? T.edges.rollo : b.glass ? T.edges.glass : T.edges.furn;
     const ea = b.furn ? 0.55 : b.glass ? 0.6 : 0.9;
@@ -581,11 +618,6 @@ function render() {
   const [st, sb] = skyColors();
   const gr = ctx.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, st); gr.addColorStop(1, sb);
   ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
-  if (S.style === 'cyber') { // Horizont-Raster
-    ctx.save(); ctx.strokeStyle = 'rgba(255,43,214,.07)'; ctx.lineWidth = 1;
-    for (let y = H * 0.15; y < H; y += 26) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-    ctx.restore();
-  }
   const L = lightsOn();
   const tnow = performance.now();
 
@@ -646,6 +678,29 @@ function render() {
     ctx.restore();
   }
   ctx.restore();
+  // Cyberpunk: nasser Boden – Spiegelungen von Lampen und Neonschildern
+  if (T.wet) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (const l of L) {
+      ctx.save(); zonePath(l.zone); ctx.clip();
+      const p = proj(l.x, l.y, 0), w = 0.28 * view.scale, hgt = 2.4 * view.scale;
+      const g = ctx.createLinearGradient(0, p[1], 0, p[1] + hgt);
+      g.addColorStop(0, rgb(l.c, 0.45 * l.bri)); g.addColorStop(1, rgb(l.c, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(p[0], p[1] + hgt / 2, w, hgt / 2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    for (const rm of FLOOR.rooms) {
+      const q = rm.rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a);
+      const r = rotRect(...q), ins = Math.min(0.7, (r[2] - r[0]) / 3, (r[3] - r[1]) / 3);
+      const [X, Y] = [r[0] + ins + 0.6, r[1] + ins + 0.6], p = projR(X, Y, 0);
+      ctx.save(); roomClip(rm);
+      ctx.translate(p[0], p[1]); ctx.scale(Math.SQRT2 * COS * view.scale, Math.SQRT2 * SIN * view.scale);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1.8), c = hex(neonOf(rm.id)), a = 0.2 * flick(rm.id, tnow);
+      g.addColorStop(0, rgb(c, a)); g.addColorStop(1, rgb(c, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    ctx.restore();
+  }
   // Heizung / Bewegung als Raumtönung
   let anim = false;
   for (const d of DEV) if (d.type === 'thermostat' && isOn(d) && ROOMS[d.room]) roomFill(ROOMS[d.room], T.heat, 0.09);
@@ -673,6 +728,7 @@ function render() {
   items.sort((a, b) => a.d - b.d);
   for (const it of items) drawBox(it.b, L, it.o);
 
+  if (S.style === 'cyber' && S.rain !== false) drawRain(tnow); else rainT = 0;
   placeOverlay();
   if (anim) dirty = true;
 }
@@ -682,7 +738,7 @@ function buildOverlay() {
   overlay.innerHTML = '';
   for (const rm of FLOOR.rooms) {
     const el = document.createElement('div'); el.className = 'rlabel'; el.dataset.room = rm.id;
-    el.innerHTML = `${rm.name}<small></small>`; overlay.appendChild(el); rm._el = el;
+    el.innerHTML = `${rm.name}<small></small>`; el.style.setProperty('--nc', neonOf(rm.id)); overlay.appendChild(el); rm._el = el;
   }
   for (const d of DEV) {
     const el = document.createElement('div');
@@ -700,7 +756,7 @@ function placeOverlay() {
     const r = rotRect(...q), ins = Math.min(0.7, (r[2] - r[0]) / 3, (r[3] - r[1]) / 3);
     const [x, y] = projR(r[0] + ins, r[1] + ins, rm.outdoor ? 0.3 : WALL_H);
     rm._el.style.transform = `translate(${x}px,${y}px) translate(-50%,-30%)`;
-    rm._el.style.opacity = view.scale > 18 ? 1 : 0;
+    rm._el.style.opacity = view.scale > 18 ? (S.style === 'cyber' ? flick(rm.id, performance.now()) : 1) : 0;
     rm._el.classList.toggle('night', SCENE.day < 0.4);
   }
   for (const d of DEV) {
@@ -717,7 +773,10 @@ function placeOverlay() {
 function updateBadges() {
   for (const d of DEV) {
     const el = d._el; if (!el) continue;
-    el.classList.toggle('on', !!isOn(d));
+    const on = !!isOn(d);
+    if (d._wasOn === false && on && S.style === 'cyber') { el.classList.remove('ignite'); void el.offsetWidth; el.classList.add('ignite'); clearTimeout(d._ig); d._ig = setTimeout(() => el.classList.remove('ignite'), 750); }
+    d._wasOn = on;
+    el.classList.toggle('on', on);
     if (d.type === 'light') el.style.setProperty('--lc', d.st.color);
     if (d.type === 'cover') el.style.setProperty('--cp', (100 - d.st.pos) + '%');
     const v = el.lastChild, t = badgeText(d);
@@ -756,14 +815,20 @@ function fitView() {
   view.oy = H / 2 + 6 - ((y1 + y2) / 2) * s * z;
   dirty = true;
 }
-function loop() { if (dirty && curTab === 'v-plan') render(); requestAnimationFrame(loop); }
+let lastCy = 0;
+function loop(t) {
+  if (curTab === 'v-plan' && S.style === 'cyber' && t - lastCy > 40 && lockEl.classList.contains('hidden')) { dirty = true; lastCy = t; }
+  if (dirty && curTab === 'v-plan') render();
+  requestAnimationFrame(loop);
+}
 
 /* Gesten */
 const badgeZ = d => d.type === 'light' || d.type === 'switch' ? 0.9 : 0.45;
 const ptrs = new Map(); let G = null;
 wrap.addEventListener('pointerdown', e => {
   if (e.target.closest('button')) return;
-  wrap.setPointerCapture(e.pointerId);
+  if (e.isPrimary) { ptrs.clear(); if (G) clearTimeout(G.timer); G = null; } // kein „Geisterfinger“
+  try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 1) {
     const bid = e.target.closest('.badge')?.dataset.id;
@@ -772,7 +837,12 @@ wrap.addEventListener('pointerdown', e => {
       const d = BY[bid], rect = wrap.getBoundingClientRect(), p = proj(d.x, d.y, badgeZ(d));
       G.drag = { id: bid, dx: e.clientX - rect.left - p[0], dy: e.clientY - rect.top - p[1] };
     } else if (!editMode) {
-      G.timer = setTimeout(() => { if (G && !G.moved) { G.long = true; if (G.bid) openDevice(BY[G.bid]); else { const rm = hitRoom(G.sx, G.sy); if (rm) openRoom(rm.id); } } }, 480);
+      G.timer = setTimeout(() => {
+        if (!G || G.moved) return;
+        const bid = G.bid, sx = G.sx, sy = G.sy;
+        resetGestures();
+        if (bid) openDevice(BY[bid]); else { const rm = hitRoom(sx, sy); if (rm) openRoom(rm.id); }
+      }, 480);
     }
   } else if (ptrs.size === 2 && G) {
     clearTimeout(G.timer); G.moved = true; G.drag = null;
@@ -822,6 +892,10 @@ function endPtr(e) {
     G.pinch = null; G.drag = null; G.sx = p.x; G.sy = p.y; G.ox = view.ox; G.oy = view.oy;
   }
 }
+function resetGestures() { if (G) clearTimeout(G.timer); G = null; ptrs.clear(); }
+window.addEventListener('pointerup', e => { if (ptrs.has(e.pointerId)) endPtr(e); }, true);
+window.addEventListener('pointercancel', e => { if (ptrs.has(e.pointerId)) endPtr(e); }, true);
+document.addEventListener('visibilitychange', () => { if (document.hidden) resetGestures(); });
 wrap.addEventListener('pointerup', endPtr);
 wrap.addEventListener('pointercancel', endPtr);
 wrap.addEventListener('wheel', e => {
@@ -864,7 +938,7 @@ $('#recenter').onclick = () => fitView();
 $('#editBtn').onclick = () => editMode ? stopEdit() : startEdit();
 $('#themeBtn').innerHTML = ic('palette');
 $('#themeBtn').onclick = () => openThemePicker();
-const THEME_OPTS = [['modern', 'Schlicht & modern', 'Hell und klar, folgt dem Sonnenstand'], ['steam', 'Steampunk', 'Kupfer, Messing, Rost und Gaslicht'], ['cyber', 'Cyberpunk', 'Neon auf Dunkelgrau, nachts fast schwarz']];
+const THEME_OPTS = [['modern', 'Schlicht & modern', 'Hell und klar, folgt dem Sonnenstand'], ['steam', 'Steampunk', 'Kupfer, Messing, Rost und Gaslicht'], ['cyber', 'Cyberpunk', 'Leuchtreklame, Signalgelb, nasser Asphalt']];
 function openThemePicker() {
   openSheet(shead('palette', 'Design', 'Gilt für die ganze App') + `<div class="themes">${THEME_OPTS.map(([k, n, dsc]) =>
     `<button class="themecard tc-${k} ${S.style === k ? 'on' : ''}" data-th="${k}"><span class="tprev"><i></i><i></i><i></i></span><b>${n}</b><span>${dsc}</span></button>`).join('')}</div>`,
@@ -1201,7 +1275,7 @@ function renderEnergy() {
       <div class="tile"><div class="h">${ic('bolt')}Verbrauch</div><b id="eC"></b><small>Wohnung gesamt</small></div>
       <div class="tile"><div class="h">${ic('grid2')}<span id="eGl">Netz</span></div><b id="eG"></b><small id="eGs"></small></div>
     </div>
-    <div class="card chartcard"><div class="legend"><span><i style="background:var(--c-solar)"></i>Solar</span><span><i style="background:var(--accent)"></i>Verbrauch</span><span style="margin-left:auto">Heute</span></div><div id="chart"></div></div>
+    <div class="card chartcard"><div class="legend"><span><i style="background:var(--c-solar)"></i>Solar</span><span><i style="background:var(--c-cons)"></i>Verbrauch</span><span style="margin-left:auto">Heute</span></div><div id="chart"></div></div>
     <div class="sectiontitle">Steckdosen</div>
     <div class="card" id="plugList"></div>
     <div class="sub" style="text-align:center">Demo-Werte · echte Daten folgen mit Home Assistant</div>`;
@@ -1241,7 +1315,7 @@ function drawChart() {
   el.innerHTML = `<svg class="chart" width="${w}" height="${h}">${grid}
     <path d="${path(solar)}L${X(hnow)} ${Y(0)}L${X(0)} ${Y(0)}Z" style="fill:var(--c-solar);fill-opacity:.22"/>
     <path d="${path(solar)}" style="fill:none;stroke:var(--c-solar);stroke-width:2"/>
-    <path d="${path(cons)}" style="fill:none;stroke:var(--accent);stroke-width:2"/>
+    <path d="${path(cons)}" style="fill:none;stroke:var(--c-cons);stroke-width:2"/>
     <line x1="${X(hnow)}" x2="${X(hnow)}" y1="${pt}" y2="${h - pb}" style="stroke:var(--muted)" stroke-dasharray="3 3"/></svg>`;
 }
 
@@ -1273,6 +1347,7 @@ function renderAdmin() {
     <div class="field"><label>App-Name</label><input type="text" id="aName" value="${esc(S.appName)}"></div>
     <div class="field"><label>Darstellung</label><select id="aTheme">${opt([['auto', 'Nach Sonnenstand'], ['light', 'Immer hell'], ['dark', 'Immer dunkel']], S.themeMode)}</select></div>
     <div class="field"><label>Design</label><select id="aStyle">${opt(THEME_OPTS.map(t => [t[0], t[1]]), S.style)}</select></div>
+    <div class="field"><label>Regen (nur Cyberpunk)</label><label class="tog"><input type="checkbox" id="aRain" ${S.rain !== false ? 'checked' : ''}><span></span></label></div>
     <div class="field"><label>Uhrzeit testen</label><label class="tog"><input type="checkbox" id="aTT" ${S.testTime.on ? 'checked' : ''}><span></span></label></div>
   </div>
   <div class="sectiontitle">Standort (für den Sonnenstand)</div>
@@ -1319,6 +1394,7 @@ function renderAdmin() {
   $('#aName').onchange = e => { S.appName = e.target.value.trim() || 'Wohnwerk'; save(); };
   $('#aTheme').onchange = e => { S.themeMode = e.target.value; save(); applyTheme(); };
   $('#aStyle').onchange = e => { S.style = e.target.value; save(); applyTheme(true); };
+  $('#aRain').onchange = e => { S.rain = e.target.checked; save(); dirty = true; };
   $('#aTT').onchange = e => { S.testTime.on = e.target.checked; save(); updateScene(); refresh(); };
   $('#aOrt').onchange = e => { S.ortName = e.target.value; save(); };
   $('#aLat').onchange = e => { S.lat = +e.target.value || 0; save(); updateScene(); refresh(); };
@@ -1640,7 +1716,7 @@ function confirmPin() {
   setLockState({ fails: 0, until: 0 });
   hidePad(); toast(changed ? 'PIN geändert' : 'PIN festgelegt');
 }
-function hidePad() { lockEl.classList.add('hidden'); PAD.mode = null; PAD.buf = ''; }
+function hidePad() { lockEl.classList.add('hidden'); PAD.mode = null; PAD.buf = ''; resetGestures(); }
 function lockNow() { if (S.pin && PAD.mode !== 'setup' && PAD.mode !== 'confirm') showPad('unlock'); }
 function changePin() { showPad('old', { cancel: true }); }
 // Tasten reagieren sofort beim Berühren (kein Verzögern, kein Doppeltipp-Zoom, kein Springen)
