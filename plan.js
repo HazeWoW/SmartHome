@@ -30,6 +30,8 @@ const DEFAULTS = {
   climate: { ok: 60, warn: 60, urgent: 70, dry: 35,
     temps: { wohnen: [22, 24], schlafen: [16, 19], bad: [22, 24], kind: [20, 22], kueche: [20, 22], diele: [19, 22], hwr: [16, 22] } },
   batWarn: 20,                  // Batterie-Warnung unter … %
+  planIdle: 30,                 // Grundriss: nach … Sekunden ohne Bedienung zurück zur Gesamtansicht (0 = nie)
+  plugHigh: 300,                // Grundriss: Steckdose zeigt „viel Verbrauch“ ab … Watt
   // Müllabfuhr: Rhythmus je Tonne (every = Wochen, start = Datum einer Abholung), Erinnerung am Vortag
   waste: { remind: '18:00', rules: [], ics: [] },
   people: [],                   // Wer ist zu Hause – Personen werden in der App angelegt
@@ -170,9 +172,9 @@ const DEVICES = [
   { id: 'c_kind',  type: 'cover', name: 'Rollo',       room: 'kind',     window: 'w_kind', x: 5.0, y: 0.45, brand: 'Bseed', model: 'Rollladen-Schalter', st: { pos: 100, target: 100 } },
   { id: 't_wz',    type: 'thermostat', name: 'Fußbodenheizung', room: 'wohnen', x: 6.2, y: 4.5, brand: 'Refoss', model: 'Thermostat', st: { mode: 'heat', target: 22, cur: 21.4, floor: 25.8 } },
   { id: 'p_tv',    type: 'plug', name: 'Fernseher',    room: 'wohnen',   x: 8.3,  y: 4.5,  brand: 'Eightree', model: 'Steckdose', watt: 95, st: { on: false, w: 0, today: 0.31 } },
-  { id: 'p_wm',    type: 'plug', name: 'Waschmaschine', room: 'hwr',     x: 8.05, y: 1.0,  brand: 'Eightree', model: 'Steckdose', watt: 0, st: { on: true, w: 2, today: 0.84 } },
+  { id: 'p_wm',    type: 'plug', name: 'Waschmaschine', room: 'hwr',     x: 8.05, y: 1.0,  brand: 'Eightree', model: 'Steckdose', watt: 0, run: 'wash', st: { on: true, w: 2, today: 0.84 } },
   { id: 'p_kaffee', type: 'plug', name: 'Kaffeemaschine', room: 'kueche', x: 5.22, y: 5.9, brand: 'Eightree', model: 'Steckdose', watt: 3, st: { on: true, w: 3, today: 0.22 } },
-  { id: 'p_spuel', type: 'plug', name: 'Geschirrspüler', room: 'kueche',  x: 3.95, y: 7.45, brand: 'Eightree', model: 'Steckdose', watt: 0, st: { on: true, w: 0.5, today: 0.42 } },
+  { id: 'p_spuel', type: 'plug', name: 'Geschirrspüler', room: 'kueche',  x: 3.95, y: 7.45, brand: 'Eightree', model: 'Steckdose', watt: 0, run: 'dish', st: { on: true, w: 0.5, today: 0.42 } },
   { id: 'p_desk',  type: 'plug', name: 'Schreibtisch', room: 'kind',     x: 3.3,  y: 1.0,  brand: 'Eightree', model: 'Steckdose', watt: 45, st: { on: false, w: 0, today: 0.12 } },
   { id: 'm_diele', type: 'motion', name: 'Bewegungsmelder', room: 'diele', x: 3.25, y: 3.55, brand: 'Philips Hue', model: 'Motion Sensor', st: { motion: false, last: null, temp: 20.8, lux: 38, bat: 74 } },
   { id: 'm_bad',   type: 'motion', name: 'Bewegungsmelder', room: 'bad',   x: 0.6,  y: 4.6,  brand: 'Philips Hue', model: 'Motion Sensor', st: { motion: false, last: null, temp: 22.6, lux: 12, bat: 18 } },

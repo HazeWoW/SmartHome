@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.7.1';
+const VERSION = '0.8';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -44,6 +44,8 @@ const IC = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   chevL: '<path d="M15 6l-6 6 6 6"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7c1.9 0 3.5-.6 4.9-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   contact: '<rect x="4" y="3" width="10" height="18" rx="1.5"/><path d="M11 12v.01M18 7v10M21 5v14"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
@@ -303,7 +305,7 @@ function simTick() {
     if (d.st.motion && t - d._mt > 6000) { d.st.motion = false; }
     else if (!d.st.motion && Math.random() < 0.012 * dt) {
       d.st.motion = true; d._mt = t; d.st.last = now();
-      flashRoom(d.room);
+      ripple(d);
       log('motion', 'motion', `Bewegung erkannt · ${roomName(d.room)}`);
       if (d.room === 'diele' && BY.k_diele) BY.k_diele.st.last = now();
     }
@@ -313,7 +315,7 @@ function simTick() {
   const pr = DEV.find(x => x.type === 'presence');
   if (pr) {
     if (pr.st.occ && t - pr._pt > 25000) { pr.st.occ = false; log('motion', 'presence', 'HWR wieder frei'); }
-    else if (!pr.st.occ && Math.random() < 0.004 * dt) { pr.st.occ = true; pr._pt = t; pr.st.since = now(); flashRoom(pr.room); log('motion', 'presence', 'Anwesenheit erkannt · HWR'); }
+    else if (!pr.st.occ && Math.random() < 0.004 * dt) { pr.st.occ = true; pr._pt = t; pr.st.since = now(); log('motion', 'presence', 'Anwesenheit erkannt · HWR'); }
   }
   sim.cons = consumption();
   sim.grid = sim.cons - (sol ? sol.st.out : 0);
@@ -396,6 +398,8 @@ const COS = Math.cos(Math.PI / 6), SIN = 0.58, WALL_H = 1.1;
 const view = { rot: 0, scale: 30, ox: 0, oy: 0 };
 let BOUNDS, DPR = 1, W = 0, H = 0, dirty = true;
 const flashes = {}; // room -> timestamp
+const PV = { show: false, room: null, last: Date.now(), anim: null }; // Grundriss: Geräte zeigen, Raum-Zoom
+let ANIM = false;
 
 (function bounds() {
   let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
@@ -737,7 +741,9 @@ function render() {
   }
   // Heizung / Bewegung als Raumtönung
   let anim = false;
-  for (const d of DEV) if (d.type === 'thermostat' && isOn(d) && ROOMS[d.room]) roomFill(ROOMS[d.room], T.heat, 0.09);
+  for (const d of DEV) if (d.type === 'thermostat' && isOn(d) && ROOMS[d.room]) { anim = true; roomFill(ROOMS[d.room], T.heat, 0.075 + 0.045 * Math.sin(tnow / 650 + d.x)); }
+  for (const rid of warnRooms()) if (ROOMS[rid]) { anim = true; roomFill(ROOMS[rid], '#ff8a1a', 0.06 + 0.07 * (0.5 + 0.5 * Math.sin(tnow / 520))); }
+  if (drawFloorFx(tnow)) anim = true;
   for (const [rid, ts] of Object.entries(flashes)) {
     const age = (tnow - ts) / 1000; if (age > 3 || !ROOMS[rid]) { delete flashes[rid]; continue; }
     anim = true;
@@ -762,9 +768,15 @@ function render() {
   items.sort((a, b) => a.d - b.d);
   for (const it of items) drawBox(it.b, L, it.o);
 
+  if (PV.room && !editMode && ROOMS[PV.room]) { // andere Räume abdunkeln
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H);
+    for (const q of ROOMS[PV.room].rects) { const p = rectPath(q, 0); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); }
+    ctx.fillStyle = SCENE.day > 0.5 && S.style === 'modern' ? 'rgba(235,240,246,.58)' : 'rgba(6,8,14,.42)'; ctx.fill('evenodd'); ctx.restore();
+  }
+  if (drawTopFx(tnow, L)) anim = true;
   if (S.style === 'cyber' && S.rain !== false) drawRain(tnow); else rainT = 0;
   placeOverlay();
-  if (anim) dirty = true;
+  ANIM = anim;
 }
 
 /* DOM-Overlay: Gerätesymbole + Raumnamen */
@@ -790,12 +802,13 @@ function placeOverlay() {
     const r = rotRect(...q), ins = Math.min(0.7, (r[2] - r[0]) / 3, (r[3] - r[1]) / 3);
     const [x, y] = projR(r[0] + ins, r[1] + ins, rm.outdoor ? 0.3 : WALL_H);
     rm._el.style.transform = `translate(${x}px,${y}px) translate(-50%,-30%)`;
-    rm._el.style.opacity = view.scale > 18 ? (S.style === 'cyber' ? flick(rm.id, performance.now()) : 1) : 0;
+    rm._el.style.opacity = view.scale > 18 && (editMode || PV.show) ? (S.style === 'cyber' ? flick(rm.id, performance.now()) : 1) : 0;
     rm._el.classList.toggle('night', SCENE.day < 0.4);
   }
   for (const d of DEV) {
     const el = d._el; if (!el) continue;
     el.classList.toggle('hidden', d.hidden);
+    el.classList.toggle('gone', !badgeVis(d));
     const z = d.type === 'light' || d.type === 'switch' ? 0.9 : 0.45;
     const [x, y] = proj(d.x, d.y, z);
     el.style.transform = `translate(${x}px,${y}px) translate(-50%,-${bs / 2}px)`;
@@ -818,6 +831,7 @@ function updateBadges() {
     v.style.visibility = t ? 'visible' : 'hidden';
     el.classList.toggle('placing', placing === d.id);
   }
+  updateRoomBar();
   // Raum-Temperaturen
   for (const rm of FLOOR.rooms) {
     const s = rm._el?.lastChild; if (s && s.textContent) s.textContent = '';
@@ -828,6 +842,8 @@ function roomTemp(rid) {
   const m = DEV.find(d => d.room === rid && d.type === 'motion'); return m ? m.st.temp : null;
 }
 function flashRoom(rid) { flashes[rid] = performance.now(); dirty = true; }
+const RIPPLE = {}; // Gerät -> Zeitpunkt (Bewegung)
+function ripple(d) { RIPPLE[d.id] = performance.now(); dirty = true; }
 
 function resize() {
   const r = wrap.getBoundingClientRect();
@@ -835,23 +851,38 @@ function resize() {
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   dirty = true;
 }
-function fitView() {
-  if (!W) return;
-  view.scale = 1; view.ox = 0; view.oy = 0;
+function projBox(bx1, by1, bx2, by2) { // Bildschirm-Ausdehnung bei Maßstab 1 ohne Versatz
+  const keep = { ...view }; view.scale = 1; view.ox = 0; view.oy = 0;
   let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
-  for (const x of [BOUNDS.x1, BOUNDS.x2]) for (const y of [BOUNDS.y1, BOUNDS.y2]) for (const z of [0, WALL_H]) {
+  for (const x of [bx1, bx2]) for (const y of [by1, by2]) for (const z of [0, WALL_H]) {
     const p = proj(x, y, z); x1 = Math.min(x1, p[0]); x2 = Math.max(x2, p[0]); y1 = Math.min(y1, p[1]); y2 = Math.max(y2, p[1]);
   }
-  const s = Math.min((W - 24) / (x2 - x1), (H - 110) / (y2 - y1));
-  const z = W < 600 ? 1.3 : 1;
-  view.scale = s * z;
-  view.ox = W / 2 - ((x1 + x2) / 2) * s * z;
-  view.oy = H / 2 + 6 - ((y1 + y2) / 2) * s * z;
+  Object.assign(view, keep);
+  return [x1, y1, x2, y2];
+}
+function fitTarget() {
+  const [x1, y1, x2, y2] = projBox(BOUNDS.x1, BOUNDS.y1, BOUNDS.x2, BOUNDS.y2);
+  const s = Math.min((W - 24) / (x2 - x1), (H - 110) / (y2 - y1)) * (W < 600 ? 1.3 : 1);
+  return { scale: s, ox: W / 2 - ((x1 + x2) / 2) * s, oy: H / 2 + 6 - ((y1 + y2) / 2) * s };
+}
+function roomTarget(rid) {
+  const rm = ROOMS[rid]; let bx1 = 1e9, by1 = 1e9, bx2 = -1e9, by2 = -1e9;
+  for (const q of rm.rects) { bx1 = Math.min(bx1, q[0]); by1 = Math.min(by1, q[1]); bx2 = Math.max(bx2, q[2]); by2 = Math.max(by2, q[3]); }
+  const [x1, y1, x2, y2] = projBox(bx1 - 0.5, by1 - 0.5, bx2 + 0.5, by2 + 0.5);
+  const top = 58, bot = 150, side = 62;
+  const s = clamp(Math.min((W - side * 2) / (x2 - x1), (H - top - bot) / (y2 - y1)), 10, 60);
+  return { scale: s, ox: W / 2 - ((x1 + x2) / 2) * s, oy: top + (H - top - bot) / 2 - ((y1 + y2) / 2) * s };
+}
+function fitView() {
+  if (!W) return;
+  PV.anim = null;
+  Object.assign(view, PV.room ? roomTarget(PV.room) : fitTarget());
   dirty = true;
 }
 let lastCy = 0;
 function loop(t) {
-  if (curTab === 'v-plan' && (S.style === 'cyber' || DEV.some(d => d.type === 'light' && d.st.on && d.st.fx && !d.hidden)) && t - lastCy > 40 && lockEl.classList.contains('hidden')) { dirty = true; lastCy = t; }
+  if (PV.anim) stepViewAnim(t);
+  if (curTab === 'v-plan' && (S.style === 'cyber' || ANIM) && t - lastCy > 40 && lockEl.classList.contains('hidden')) { dirty = true; lastCy = t; }
   if (dirty && curTab === 'v-plan') render();
   requestAnimationFrame(loop);
 }
@@ -860,7 +891,8 @@ function loop(t) {
 const badgeZ = d => d.type === 'light' || d.type === 'switch' ? 0.9 : 0.45;
 const ptrs = new Map(); let G = null;
 wrap.addEventListener('pointerdown', e => {
-  if (e.target.closest('button')) return;
+  PV.last = Date.now();
+  if (e.target.closest('button') || e.target.closest('#roomBar')) return;
   if (e.isPrimary) { ptrs.clear(); if (G) clearTimeout(G.timer); G = null; } // kein „Geisterfinger“
   try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -892,6 +924,8 @@ wrap.addEventListener('pointermove', e => {
     const dx = e.clientX - G.sx, dy = e.clientY - G.sy;
     if (!G.moved && Math.hypot(dx, dy) > 8) { G.moved = true; clearTimeout(G.timer); }
     if (!G.moved) return;
+    if (G.swipe == null) G.swipe = !!(PV.room && !editMode && !G.drag && Math.abs(dx) > Math.abs(dy) * 1.2);
+    if (G.swipe) return;
     if (G.drag) {
       const d = BY[G.drag.id];
       const [x, y] = toWorld(e.clientX - rect.left - G.drag.dx, e.clientY - rect.top - G.drag.dy, badgeZ(d));
@@ -920,6 +954,7 @@ function endPtr(e) {
       S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +d.x.toFixed(2), y: +d.y.toFixed(2) });
       saveSettings(); hideDragHint(); refresh(); roomHint(d);
     } else if (!G.moved && !G.long && Date.now() - G.t < 480) onTap(G);
+    else if (G.swipe) { const dx = e.clientX - G.sx; if (Math.abs(dx) > 45) stepRoom(dx < 0 ? 1 : -1); }
     G = null;
   } else if (ptrs.size === 1) {
     const p = [...ptrs.values()][0];
@@ -985,12 +1020,13 @@ function onTap(g) {
     return;
   }
   const rm = hitRoom(g.sx, g.sy);
-  if (rm) openRoom(rm.id);
+  if (rm) { if (PV.room !== rm.id) zoomRoom(rm.id); }
+  else if (PV.room) overview();
 }
 $('#rotL').innerHTML = ic('rotL'); $('#rotR').innerHTML = ic('rotR'); $('#recenter').innerHTML = ic('center'); $('#editBtn').innerHTML = ic('pencil');
-$('#rotL').onclick = () => { view.rot = (view.rot + 3) % 4; fitView(); };
-$('#rotR').onclick = () => { view.rot = (view.rot + 1) % 4; fitView(); };
-$('#recenter').onclick = () => fitView();
+$('#rotL').onclick = () => { view.rot = (view.rot + 3) % 4; fitView(); PV.last = Date.now(); };
+$('#rotR').onclick = () => { view.rot = (view.rot + 1) % 4; fitView(); PV.last = Date.now(); };
+$('#recenter').onclick = () => overview();
 $('#editBtn').onclick = () => editMode ? stopEdit() : startEdit();
 $('#themeBtn').innerHTML = ic('palette');
 $('#themeBtn').onclick = () => openThemePicker();
@@ -1004,18 +1040,230 @@ function openThemePicker() {
   }));
 }
 
+/* ---------- Grundriss: Ansicht, Raum-Zoom, Raumleiste ---------- */
+const devRoom = d => roomAt(d.x, d.y)?.id || d.room;
+const badgeVis = d => editMode || PV.show || (!!PV.room && devRoom(d) === PV.room);
+const ROOM_ORDER = () => FLOOR.rooms.map(r => r.id);
+const easeIO = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+function animateView(to, ms = 420) { PV.anim = { from: { scale: view.scale, ox: view.ox, oy: view.oy }, to, t0: performance.now(), ms }; dirty = true; }
+function stepViewAnim(t) {
+  const A = PV.anim, k = clamp((t - A.t0) / A.ms, 0, 1), e = easeIO(k);
+  // Maßstab logarithmisch, Versatz so, dass der Bildmittelpunkt sauber mitwandert
+  const s = Math.exp(lerp(Math.log(A.from.scale), Math.log(A.to.scale), e));
+  const f = (A.from.scale === A.to.scale) ? e : (s - A.from.scale) / (A.to.scale - A.from.scale);
+  view.scale = s; view.ox = lerp(A.from.ox, A.to.ox, f); view.oy = lerp(A.from.oy, A.to.oy, f);
+  dirty = true; if (k >= 1) PV.anim = null;
+}
+function zoomRoom(rid) {
+  if (!ROOMS[rid]) return;
+  PV.room = rid; PV.last = Date.now(); resetGestures();
+  animateView(roomTarget(rid)); roomBar(); refresh();
+}
+function overview(anim = true) {
+  PV.room = null; PV.show = false; PV.last = Date.now();
+  if (anim && W) animateView(fitTarget()); else fitView();
+  roomBar(); devBtn(); refresh();
+}
+function stepRoom(dir) {
+  const ids = ROOM_ORDER(), i = ids.indexOf(PV.room);
+  zoomRoom(ids[(i + dir + ids.length) % ids.length]);
+}
+function devBtn() {
+  let b = $('#devBtn');
+  if (!b) { b = document.createElement('button'); b.className = 'round'; b.id = 'devBtn'; b.setAttribute('aria-label', 'Geräte zeigen'); $('.planctl').prepend(b); b.onclick = () => { PV.show = !PV.show; PV.last = Date.now(); devBtn(); refresh(); }; }
+  b.innerHTML = ic(PV.show ? 'eyeOff' : 'eye'); b.classList.toggle('active', PV.show);
+}
+function roomBar() {
+  let el = $('#roomBar');
+  if (!el) { el = document.createElement('div'); el.id = 'roomBar'; el.className = 'roombar hidden'; wrap.appendChild(el); }
+  wrap.classList.toggle('roommode', !!PV.room && !editMode);
+  if (!PV.room || editMode) { el.classList.add('hidden'); return; }
+  const rm = ROOMS[PV.room], devs = DEV.filter(d => !d.hidden && devRoom(d) === rm.id);
+  const lights = devs.filter(d => d.type === 'light' || d.type === 'switch'), covers = devs.filter(d => d.type === 'cover');
+  el.classList.remove('hidden');
+  el.innerHTML = `<div class="rb-top"><button class="rb-back" id="rbBack">${ic('chevL')}Wohnung</button>
+      <div class="rb-nav"><button id="rbPrev" aria-label="Vorheriger Raum">${ic('chevL')}</button><b>${esc(rm.name)}</b><button id="rbNext" aria-label="Nächster Raum">${ic('chev')}</button></div></div>
+    <div class="rb-info" id="rbInfo"></div>
+    ${lights.length || covers.length ? `<div class="rb-act">${lights.length ? `<button id="rbOff">${ic('bulb')}Licht aus</button>` : ''}${covers.length ? `<button id="rbCov">${ic('blinds')}Rollos zu</button>` : ''}<button id="rbMore">${ic('list')}Details</button></div>` : `<div class="rb-act"><button id="rbMore">${ic('list')}Details</button></div>`}`;
+  $('#rbBack', el).onclick = () => overview();
+  $('#rbPrev', el).onclick = () => stepRoom(-1);
+  $('#rbNext', el).onclick = () => stepRoom(1);
+  $('#rbMore', el).onclick = () => openRoom(rm.id);
+  if ($('#rbOff', el)) $('#rbOff', el).onclick = () => { lights.forEach(d => d.st.on && setDev(d.id, { on: false })); PV.last = Date.now(); };
+  if ($('#rbCov', el)) $('#rbCov', el).onclick = () => { covers.forEach(d => setDev(d.id, { pos: 0 })); PV.last = Date.now(); };
+  el.onpointerdown = () => { PV.last = Date.now(); };
+  let sx = null;
+  el.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });
+  el.addEventListener('touchend', e => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 50) stepRoom(dx < 0 ? 1 : -1); }, { passive: true });
+  updateRoomBar();
+}
+function updateRoomBar() {
+  const el = $('#rbInfo'); if (!el || !PV.room) return;
+  const rm = ROOMS[PV.room], c = rm.outdoor ? { t: null, h: null } : roomClimate(rm.id);
+  const devs = DEV.filter(d => !d.hidden && devRoom(d) === rm.id);
+  const lon = devs.filter(d => (d.type === 'light' || d.type === 'switch') && d.st.on).length, nl = devs.filter(d => d.type === 'light' || d.type === 'switch').length;
+  const parts = [];
+  if (c.t != null) parts.push(`${ic('thermo')}${fmt1(c.t)} °C`);
+  if (c.h != null) parts.push(`${ic('drop')}${c.h} %`);
+  if (nl) parts.push(`${ic('bulb')}${lon ? lon + ' an' : 'aus'}`);
+  const sp = devs.find(d => d.type === 'speaker' && d.st.playing); if (sp) parts.push(`${ic('speaker')}spielt`);
+  const a = !rm.outdoor && HUM[rm.id] != null ? airAdvice(rm.id) : null; if (a && a.lvl >= 2) parts.push(`<em>${esc(a.txt)}</em>`);
+  const h = parts.map(p => `<span>${p}</span>`).join('') || '<span>Keine Messwerte</span>';
+  if (el._h !== h) { el.innerHTML = h; el._h = h; }
+}
+setInterval(() => { // nach … Sekunden ohne Bedienung zurück zur Gesamtansicht
+  const lim = +S.planIdle || 0;
+  if (!lim || editMode || curTab !== 'v-plan' || (!PV.room && !PV.show)) return;
+  if ($('#sheet').classList.contains('on') || G) { PV.last = Date.now(); return; }
+  if (Date.now() - PV.last > lim * 1000) overview();
+}, 1000);
+document.addEventListener('visibilitychange', () => { if (document.hidden && (PV.room || PV.show) && !editMode) overview(false); });
+
+/* ---------- Grundriss: Zustände ohne Buttons ---------- */
+const WARN_C = { t: 0, list: [] };
+function warnRooms() {
+  const n = performance.now(); if (n - WARN_C.t < 1500) return WARN_C.list;
+  const set = new Set();
+  for (const d of DEV) {
+    if (d.hidden) continue;
+    if (d.type === 'contact' && d.st.open) set.add(devRoom(d));
+    if (d.st.bat != null && d.st.bat < (S.batWarn || 20)) set.add(devRoom(d));
+    if (d.type === 'camera' && !d.st.online) set.add(devRoom(d));
+  }
+  for (const r of climateRooms()) if (airAdvice(r.id).lvl >= 2) set.add(r.id);
+  WARN_C.t = n; WARN_C.list = [...set]; return WARN_C.list;
+}
+const runState = d => RUN[d.id]?.state || 'idle';
+let FLOW = null;
+function flowPath() { // Solix → nächste Terrassentür → in die Wohnung
+  const sol = DEV.find(d => d.type === 'solar'); if (!sol) return null;
+  if (FLOW && FLOW.k === sol.x + ',' + sol.y) return FLOW;
+  let best = null;
+  for (const w of FLOOR.walls) if (w.kind === 'glassdoor' || w.kind === 'window') {
+    const mx = (w.a[0] + w.b[0]) / 2, my = (w.a[1] + w.b[1]) / 2, dd = Math.hypot(mx - sol.x, my - sol.y) + (w.kind === 'window' ? 3 : 0);
+    if (!best || dd < best.dd) best = { w, mx, my, dd };
+  }
+  if (!best) return null;
+  const horiz = best.w.a[1] === best.w.b[1];
+  let inside = null;
+  for (const s of [1, -1]) { const x = best.mx + (horiz ? 0 : 1.3 * s), y = best.my + (horiz ? 1.3 * s : 0), r = roomAt(x, y); if (r && !r.outdoor) inside = [x, y]; }
+  const out = (() => { for (const s of [1, -1]) { const x = best.mx + (horiz ? 0 : 0.5 * s), y = best.my + (horiz ? 0.5 * s : 0), r = roomAt(x, y); if (r && r.outdoor) return [x, y]; } return [best.mx, best.my]; })();
+  FLOW = { k: sol.x + ',' + sol.y, pts: [[sol.x, sol.y], out, [best.mx, best.my], inside || [best.mx, best.my]] };
+  return FLOW;
+}
+function floorEllipse(x, y, z, r) {
+  const p = proj(x, y, z); ctx.beginPath();
+  ctx.ellipse(p[0], p[1], r * view.scale * COS * Math.SQRT2, r * view.scale * SIN * Math.SQRT2, 0, 0, Math.PI * 2);
+}
+// Effekte am Boden (unter Wänden und Möbeln)
+function drawFloorFx(tn) {
+  let anim = false;
+  // Präsenz: Erfassungsbereich pulsiert, solange jemand da ist
+  for (const d of DEV) if (d.type === 'presence' && d.st.occ && !d.hidden) {
+    anim = true; const rm = roomAt(d.x, d.y) || ROOMS[d.room]; if (!rm) continue;
+    ctx.save(); roomClip(rm); ctx.globalCompositeOperation = S.style === 'modern' && SCENE.day > 0.5 ? 'source-over' : 'lighter';
+    const p = proj(d.x, d.y, 0), a = 0.16 + 0.1 * Math.sin(tn / 600);
+    ctx.translate(p[0], p[1]); ctx.scale(Math.SQRT2 * COS * view.scale, Math.SQRT2 * SIN * view.scale);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 2.3); g.addColorStop(0, `rgba(124,92,255,${a})`); g.addColorStop(0.7, `rgba(124,92,255,${a * 0.5})`); g.addColorStop(1, 'rgba(124,92,255,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 2.3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  // Bewegung: Welle an der Stelle des Melders, verblasst
+  for (const [id, ts] of Object.entries(RIPPLE)) {
+    const d = BY[id], age = (tn - ts) / 1000; if (!d || age > 3.2) { delete RIPPLE[id]; continue; }
+    anim = true; const rm = roomAt(d.x, d.y) || ROOMS[d.room];
+    ctx.save(); if (rm) roomClip(rm);
+    for (let i = 0; i < 3; i++) {
+      const k = age - i * 0.35; if (k < 0) continue;
+      const r = 0.2 + k * 0.9, a = Math.max(0, 0.75 * (1 - age / 3.2)) * (1 - i * 0.25);
+      floorEllipse(d.x, d.y, 0.02, r); ctx.strokeStyle = rgb(hex(T.flash), a); ctx.lineWidth = 2.2 - i * 0.5; ctx.stroke();
+    }
+    floorEllipse(d.x, d.y, 0.02, 0.35); ctx.fillStyle = rgb(hex(T.flash), 0.25 * (1 - age / 3.2)); ctx.fill();
+    ctx.restore();
+  }
+  // Energiefluss: Solix gibt Strom ab
+  const sol = DEV.find(d => d.type === 'solar'), fp = sol && !sol.hidden && sol.st.out > 5 ? flowPath() : null;
+  if (fp) {
+    anim = true; const pts = fp.pts.map(q => proj(q[0], q[1], 0.06)), w = clamp(2 + sol.st.out / 120, 2, 9);
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]);
+    ctx.strokeStyle = 'rgba(245,179,1,.22)'; ctx.lineWidth = w + 6; ctx.stroke();
+    ctx.setLineDash([w * 1.2, w * 2.6]); ctx.lineDashOffset = -tn / 1000 * (30 + sol.st.out / 12);
+    ctx.strokeStyle = 'rgba(255,200,40,.95)'; ctx.lineWidth = w; ctx.stroke();
+    ctx.restore();
+  }
+  return anim;
+}
+function pill(x, y, txt, bg, fg) {
+  ctx.save(); ctx.font = `700 ${clamp(view.scale * 0.36, 9, 12)}px ${getComputedStyle(document.body).fontFamily}`;
+  const w = ctx.measureText(txt).width + 12, h = clamp(view.scale * 0.55, 15, 20);
+  ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x - w / 2, y - h / 2, w, h, h / 2) : ctx.rect(x - w / 2, y - h / 2, w, h);
+  ctx.fillStyle = bg; ctx.fill(); ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x, y + 0.5); ctx.restore();
+}
+// Effekte über dem Raum (Lampenpunkte, Schallwellen, Geräteläufe, Hinweise)
+function drawTopFx(tn, L) {
+  let anim = false; const sc = view.scale, t = tn / 1000;
+  for (const d of DEV) {
+    if (d.hidden) continue;
+    const vis = badgeVis(d);
+    if ((d.type === 'light' || d.type === 'switch') && d.st.on && !vis) {
+      const l = fxLight(d), p = proj(d.x, d.y, 0.9), r = clamp(sc * 0.42, 8, 26);
+      if (d.st.fx) anim = true;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], r); const a = clamp(0.35 + 0.6 * l.bri, 0.2, 1);
+      g.addColorStop(0, rgb(l.c, a)); g.addColorStop(0.35, rgb(l.c, a * 0.45)); g.addColorStop(1, rgb(l.c, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      ctx.beginPath(); ctx.arc(p[0], p[1], clamp(sc * 0.09, 2.5, 5), 0, Math.PI * 2); ctx.fillStyle = rgb(mixC(l.c, [255, 255, 255], 0.55)); ctx.fill();
+    }
+    if (d.type === 'speaker' && d.st.playing) {
+      anim = true; const lead = d.st.group && BY[d.st.group] ? d.st.group : DEV.some(m => m.st && m.st.group === d.id) ? d.id : null;
+      const ph = lead ? 0 : (d.x * 1.7 + d.y) % 1.8, col = hex(T.flash);
+      for (let i = 0; i < 3; i++) {
+        const k = ((t + ph) / 1.8 + i / 3) % 1;
+        floorEllipse(d.x, d.y, 0.45, 0.25 + k * 1.3); ctx.strokeStyle = rgb(col, 0.7 * (1 - k)); ctx.lineWidth = 2; ctx.stroke();
+      }
+      const k = ((t + ph) / 2.4) % 1, p = proj(d.x + Math.sin(k * 6.28) * 0.15, d.y, 0.7 + k * 1.1);
+      ctx.save(); ctx.globalAlpha = Math.sin(k * Math.PI); ctx.fillStyle = rgb(col); ctx.font = `700 ${clamp(sc * 0.55, 12, 22)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('♪', p[0] + (vis ? sc * 0.6 : 0), p[1]); ctx.restore();
+    }
+    if (d.type === 'plug' && (d.run || RUN[d.id])) {
+      const st = runState(d); if (st === 'idle') continue;
+      anim = true; const p = proj(d.x, d.y, 0.45), r = clamp(sc * 0.55, 13, 30);
+      ctx.save(); ctx.lineCap = 'round';
+      if (st === 'running') {
+        ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(127,140,160,.25)'; ctx.lineWidth = 3.5; ctx.stroke();
+        const a0 = t * 3.2; ctx.beginPath(); ctx.arc(p[0], p[1], r, a0, a0 + Math.PI * 1.4); ctx.strokeStyle = rgb(hex(T.flash)); ctx.lineWidth = 3.5; ctx.stroke();
+      } else {
+        const on = Math.floor(t * 2) % 2 === 0;
+        ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.strokeStyle = on ? '#22c55e' : 'rgba(34,197,94,.3)'; ctx.lineWidth = 4; ctx.stroke();
+        if (!vis) pill(p[0], p[1] - r - 10, 'fertig', '#22c55e', '#fff');
+      }
+      ctx.restore();
+      if (!vis && st === 'running') { const p2 = proj(d.x, d.y, 0.45); ctx.beginPath(); ctx.arc(p2[0], p2[1], clamp(sc * 0.12, 3, 6), 0, Math.PI * 2); ctx.fillStyle = rgb(hex(T.flash)); ctx.fill(); }
+      continue;
+    }
+    if (vis) continue;
+    if (d.type === 'plug' && d.st.on && d.st.w >= (+S.plugHigh || 300)) {
+      anim = true; const p = proj(d.x, d.y, 0.45), a = 0.75 + 0.25 * Math.sin(t * 4);
+      ctx.save(); ctx.globalAlpha = a; pill(p[0], p[1], `⚡ ${d.st.w >= 1000 ? fmt1(d.st.w / 1000) + ' kW' : Math.round(d.st.w) + ' W'}`, '#f59e0b', '#1f1300'); ctx.restore();
+    }
+    if (d.type === 'cover' && d.st.pos <= 2) { const p = proj(d.x, d.y, 1.0); pill(p[0], p[1], '▤ zu', 'rgba(60,68,80,.85)', '#fff'); }
+    if (d.type === 'contact' && d.st.open) { anim = true; const p = proj(d.x, d.y, 0.8); ctx.save(); ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 5); pill(p[0], p[1], 'offen', '#e8590c', '#fff'); ctx.restore(); }
+  }
+  return anim;
+}
+
 /* Bearbeiten-Modus */
 let editMode = false, placing = null;
 function startEdit(selId) {
   editMode = true; placing = selId || null;
   closeSheet(); if (curTab !== 'v-plan') showTab('v-plan');
+  if (PV.room) { PV.room = null; roomBar(); }
   $('#editBtn').classList.add('active'); overlay.classList.add('editing');
   editBanner(); refresh();
 }
 function stopEdit() {
   editMode = false; placing = null;
   $('#editBtn').classList.remove('active'); overlay.classList.remove('editing');
-  $('#placeBanner').classList.add('hidden'); $('#roomBanner').classList.add('hidden'); hideDragHint(); refresh();
+  $('#placeBanner').classList.add('hidden'); $('#roomBanner').classList.add('hidden'); hideDragHint(); roomBar(); refresh();
 }
 function editBanner() {
   const b = $('#placeBanner'); b.classList.remove('hidden');
@@ -1170,6 +1418,7 @@ function setSliderVal(el, v) { if (!el || el.isBusy?.()) return; el.value = v; e
 
 function openDevice(d) {
   if (!d) return;
+  if (RUN[d.id]?.state === 'done') { RUN[d.id].state = 'idle'; dirty = true; }
   const sub = `${roomName(d.room)} · ${d.brand}${d.model ? ' ' + d.model : ''}`;
   let h = shead(devIcon(d), d.name, sub), mount, upd;
   const s = d.st;
@@ -2070,7 +2319,8 @@ function jrnLegs(j) {
 
 /* ---------- Kachel-Inhalt ---------- */
 function tileBody(t) {
-  const wide = t.size === 'w';
+  const tall = t.size === 't', wide = t.size === 'w' || tall;
+  if (tall) { const bt = tileTall(t); if (bt) return bt; }
   const b2 = tileBody2(t, wide); if (b2) return b2;
   if (t.type === 'speaker' && t.ctrl) { const sc = speakerCtl(t); if (sc) return sc; }
   if (CAT[t.type]) {
@@ -2104,7 +2354,7 @@ function tileBody(t) {
   if (t.type === 'transit') {
     const route = t.mode === 'route';
     if (!t.stop || (route && !t.to)) return { html: `<div class="kt-h">${ic('transit')}<span>Fahrplan</span></div><div class="kt-x">${route ? 'Start und Ziel wählen' : 'Haltestelle wählen'} – antippen</div>` };
-    const n = t.count || (wide ? 3 : 2);
+    const n = t.count || (tall ? 4 : wide ? 3 : 2);
     const title = t.title || (route ? `${short(t.stop.name)} → ${short(t.to.name)}` : t.stop.name);
     if (route) {
       const c = journeys(t), js = (c.list || []).filter(j => jrnInfo(j).min >= -1).slice(0, n);
@@ -2116,10 +2366,10 @@ function tileBody(t) {
       <div class="deps">${c.list ? (deps.length ? deps.map(d => depRow(d, t.walk)).join('') : '<div class="kt-x">Keine Abfahrten</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>${staleLine(c)}` };
   }
   if (t.type === 'calendar') {
-    const n = now(), occ = nextOcc(wide ? 3 : 1, 30);
+    const n = now(), occ = nextOcc(tall ? 4 : wide ? 3 : 1, 30);
     const dayHtml = `<div class="kt-cal"><b>${n.getDate()}</b><span>${n.toLocaleDateString('de-DE', { weekday: 'short' })}<br>${n.toLocaleDateString('de-DE', { month: 'short' })}</span></div>`;
     const rows = occ.length ? occ.map(o => `<div class="kt-ev">${o.ev.onStart?.q || Object.keys(o.ev.onStart?.acts || {}).length || o.ev.onEnd?.q || Object.keys(o.ev.onEnd?.acts || {}).length ? ic('link') : ''}<b>${esc(occLabel(o))}</b><span>${esc(o.ev.title)}</span></div>`).join('') : '<div class="kt-x">Keine Termine</div>';
-    return { html: `<div class="kt-h">${ic('calendar')}<span>${esc(tileName(t))}</span></div>${wide ? `<div class="kt-calw">${dayHtml}<div class="kt-evs">${rows}</div></div>` : dayHtml + rows}` };
+    return { html: `<div class="kt-h">${ic('calendar')}<span>${esc(tileName(t))}</span></div>${tall ? dayHtml + `<div class="kt-evs">${rows}</div>` : wide ? `<div class="kt-calw">${dayHtml}<div class="kt-evs">${rows}</div></div>` : dayHtml + rows}` };
   }
   return { html: '' };
 }
@@ -2133,8 +2383,8 @@ function renderTiles() {
   const wrapEl = $('#tPages');
   wrapEl.classList.toggle('editing', tEdit);
   wrapEl.innerHTML = TP().map((p, pi) => `<div class="tpage" data-page="${pi}"><div class="tgrid">
-    ${p.tiles.map(t => `<div class="kt ${t.size === 'w' ? 'w' : 's'} kt-${t.type}" data-tile="${t.id}" data-p="${pi}">
-      <div class="kt-in"></div>${tEdit ? `<button class="kt-del" data-del="${t.id}">${ic('x')}</button><button class="kt-size" data-size="${t.id}">${t.size === 'w' ? '1×' : '2×'}</button>` : ''}</div>`).join('')}
+    ${p.tiles.map(t => `<div class="kt ${t.size === 'w' ? 'w' : t.size === 't' ? 's t' : 's'} kt-${t.type}" data-tile="${t.id}" data-p="${pi}">
+      <div class="kt-in"></div>${tEdit ? `<button class="kt-del" data-del="${t.id}">${ic('x')}</button><button class="kt-size" data-size="${t.id}">${t.size === 'w' ? '↕' : t.size === 't' ? '1×' : '2×'}</button>` : ''}</div>`).join('')}
     ${tEdit ? `<button class="kt kt-add s" data-add="${pi}">${ic('plus')}<span>Kachel</span></button>` : ''}
   </div></div>`).join('');
   $('#tDots').innerHTML = TP().length > 1 ? TP().map((p, i) => `<button data-dot="${i}" class="${i === tIdx ? 'on' : ''}"></button>`).join('') : '';
@@ -2244,7 +2494,7 @@ const findTile = id => { for (const p of TP()) { const t = p.tiles.find(x => x.i
     const tc = e.target.closest('[data-tc]'); if (tc && !tEdit) { tileCtl(tc); return; }
     const del = e.target.closest('[data-del]'), sz = e.target.closest('[data-size]'), add = e.target.closest('[data-add]');
     if (del) { const [p, t] = findTile(del.dataset.del); if (p && confirm(`Kachel „${tileName(t)}“ löschen?`)) { p.tiles.splice(p.tiles.indexOf(t), 1); saveSettings(); renderTiles(); } }
-    if (sz) { const [, t] = findTile(sz.dataset.size); if (t) { t.size = t.size === 'w' ? 's' : 'w'; saveSettings(); renderTiles(); } }
+    if (sz) { const [, t] = findTile(sz.dataset.size); if (t) { t.size = t.size === 'w' ? 't' : t.size === 't' ? 's' : 'w'; saveSettings(); renderTiles(); } }
     if (add) addTile(+add.dataset.add);
   });
   root.addEventListener('scroll', () => {
@@ -2289,7 +2539,7 @@ function openTileConfig(t) {
   const route = t.mode === 'route';
   let h = shead(CAT[t.type] ? CAT[t.type].icon : TILE_IC[t.type], tileName(t), 'Kachel einstellen') + `<div class="card">
     <div class="field"><label>Titel</label><input type="text" id="tcTitle" placeholder="automatisch" value="${esc(t.title || '')}"></div>
-    <div class="field"><label>Größe</label><select id="tcSize">${opt([['s', 'Klein'], ['w', 'Breit']], t.size || 's')}</select></div>
+    <div class="field"><label>Größe</label><select id="tcSize">${opt([['s', 'Klein'], ['w', 'Breit'], ['t', 'Hochkant']], t.size || 's')}</select></div>
     ${CAT[t.type] ? `<div class="field"><label>Raum</label><select id="tcRoom">${opt([['', 'Alle Räume'], ...FLOOR.rooms.map(r => [r.id, r.name])], t.room || '')}</select></div>` : ''}
     ${t.type === 'quick' ? `<div class="field"><label>Schnellaktion</label><select id="tcQ">${opt(S.quick.map(q => [q.id, q.name]), t.q || '')}</select></div>` : ''}
     ${t.type === 'clock' ? `<div class="field"><label>Datum anzeigen</label><label class="tog"><input type="checkbox" id="tcDate" ${t.noDate ? '' : 'checked'}><span></span></label></div>` : ''}
@@ -2587,15 +2837,18 @@ const runCfg = t => { const p = RUN_PROF[t.prof || 'wash'] || RUN_PROF.wash; ret
 const RUN = {};
 const durTxt = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} Min` : `${Math.floor(m / 60)} Std ${m % 60} Min`; };
 function runTick() {
-  const t0 = Date.now();
-  for (const p of (S.tiles?.pages || [])) for (const t of p.tiles) if (t.type === 'run' && t.dev && BY[t.dev]) {
-    const d = BY[t.dev], c = runCfg(t), w = d.st.on ? d.st.w : 0;
-    const r = RUN[d.id] || (RUN[d.id] = { state: 'idle', since: t0, low: null });
-    if (r.state !== 'running' && w >= c.on) { r.state = 'running'; r.since = t0; r.low = null; }
-    else if (r.state === 'running') {
-      if (w < c.off) { r.low = r.low || t0; if (t0 - r.low >= c.min * 60000) { r.state = 'done'; r.doneAt = r.low; log('hint', 'washer', `${t.title || d.name} ist fertig`); toast(`${t.title || d.name} ist fertig`); } }
-      else r.low = null;
-    }
+  const t0 = Date.now(), seen = new Set();
+  for (const p of (S.tiles?.pages || [])) for (const t of p.tiles) if (t.type === 'run' && t.dev) seen.add(t.dev);
+  for (const d of DEV) if (d.run && !seen.has(d.id) && RUN_PROF[d.run]) runStep(d, RUN_PROF[d.run], d.name, t0);
+  for (const p of (S.tiles?.pages || [])) for (const t of p.tiles) if (t.type === 'run' && t.dev && BY[t.dev]) runStep(BY[t.dev], runCfg(t), t.title || BY[t.dev].name, t0);
+}
+function runStep(d, c, name, t0) {
+  const w = d.st.on ? d.st.w : 0;
+  const r = RUN[d.id] || (RUN[d.id] = { state: 'idle', since: t0, low: null });
+  if (r.state !== 'running' && w >= c.on) { r.state = 'running'; r.since = t0; r.low = null; }
+  else if (r.state === 'running') {
+    if (w < c.off) { r.low = r.low || t0; if (t0 - r.low >= c.min * 60000) { r.state = 'done'; r.doneAt = r.low; log('hint', 'washer', `${name} ist fertig`); toast(`${name} ist fertig`); } }
+    else r.low = null;
   }
 }
 
@@ -2740,6 +2993,93 @@ const initials = n => String(n || '?').trim().split(/\s+/).map(x => x[0]).join('
 const PCOLS = ['#2f7cf6', '#e0478f', '#17a673', '#f08c2e', '#7c5cff', '#d6453d', '#0aa5b8', '#8a5a2b'];
 
 /* ---------- Kachel-Inhalte der neuen Typen ---------- */
+/* ---------- Hochkant-Ansichten ---------- */
+const BIN = { rest: ['#4a4f57', '#2a2d33'], gelb: ['#f2c200', '#d9a900'], pappe: ['#2f6fd6', '#2257b0'], bio: ['#8a5a2b', '#5c3a1a'] };
+function binSvg(k, open) {
+  const [b, l] = BIN[k] || ['#888', '#666'];
+  return `<svg class="bin ${open ? 'open' : ''}" viewBox="0 0 60 84"><path d="M10 22h40l-4 52H14z" fill="${b}"/><path d="M14 30h32M15 44h30M16 58h28" stroke="rgba(0,0,0,.18)" stroke-width="2"/>
+    <rect x="22" y="64" width="16" height="4" rx="2" fill="rgba(255,255,255,.35)"/><circle cx="17" cy="77" r="5" fill="#222"/><circle cx="43" cy="77" r="5" fill="#222"/><circle cx="17" cy="77" r="2" fill="#777"/><circle cx="43" cy="77" r="2" fill="#777"/>
+    <g class="lid"><rect x="6" y="15" width="48" height="8" rx="3" fill="${l}"/><rect x="24" y="11" width="12" height="5" rx="2" fill="${l}"/></g></svg>`;
+}
+const listRows = rows => `<div class="tl">${rows.map(([a, b, c]) => `<div class="tlr${c ? ' ' + c : ''}"><b>${a}</b><span>${b}</span></div>`).join('')}</div>`;
+function tileTall(t) {
+  const head = (icn, name) => `<div class="kt-h">${ic(icn)}<span>${esc(name)}</span></div>`;
+  if (CAT[t.type]) {
+    const s = catSummary(t.type, t.room), ds = catDevs(t.type, t.room).sort((a, b) => !!isOn(b) - !!isOn(a));
+    return { on: s.on, warn: s.warn, html: head(CAT[t.type].icon, tileName(t)) + `<div class="kt-v">${s.v}<small>${esc(s.s)}</small></div>` +
+      listRows(ds.slice(0, 6).map(d => [esc(d.name), esc(d.type === 'cover' ? Math.round(d.st.pos) + ' %' : d.type === 'thermostat' ? fmt1(d.st.cur) + '°' : isOn(d) ? (badgeText(d) || 'an') : 'aus'), isOn(d) ? 'on' : ''])) };
+  }
+  if (t.type === 'clock') {
+    const n = now(), a = sunTimes(n), kw = (() => { const d = new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())); const dn = d.getUTCDay() || 7; d.setUTCDate(d.getUTCDate() + 4 - dn); return Math.ceil(((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7); })();
+    return { html: `<div class="kt-time">${hhmm(n)}</div>${t.noDate ? '' : `<div class="kt-date">${n.toLocaleDateString('de-DE', { weekday: 'long' })}<br>${n.toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}</div>`}` +
+      listRows([[ic('sunrise'), a.rise ? hhmm(a.rise) : '–'], [ic('moon'), a.set ? hhmm(a.set) : '–'], ['KW', String(kw)]]) };
+  }
+  if (t.type === 'weather') {
+    const j = weather(); if (!j) return null;
+    const c = j.current;
+    return { html: `<div class="kt-h">${ic(wIcon(c.weather_code, c.is_day))}<span>${esc(t.title || S.ortName || 'Wetter')}</span></div>
+      <div class="kt-v">${Math.round(c.temperature_2m)}°<small>${esc(WMO[c.weather_code] || '')}</small></div>` +
+      listRows(wxHours(j, 6).slice(1).map(h => [`${String(h.t.getHours()).padStart(2, '0')} Uhr`, `${ic(wIcon(h.c, h.day))} ${Math.round(h.temp)}°`])) };
+  }
+  if (t.type === 'energy') {
+    const so = SOL();
+    return { on: (so?.st.pv || 0) > 0, html: head('bolt', tileName(t)) + `<div class="kt-v">${fmtW(sim.cons)}<small>Verbrauch</small></div>` +
+      listRows([[ic('sun') + 'Solar', fmtW(so?.st.pv || 0)], [ic('battery') + 'Akku', (so ? Math.round(so.st.soc) : '–') + ' %'], [ic('grid2') + (sim.grid >= 0 ? 'Netz' : 'Einsp.'), fmtW(Math.abs(sim.grid))]]) };
+  }
+  if (t.type === 'climate') {
+    weather();
+    const list = climateRooms().map(r => airAdvice(r.id)).sort((a, b) => b.lvl - a.lvl), need = list.filter(a => a.lvl >= 2);
+    return { warn: need.length > 0, html: head('drop', tileName(t)) + listRows(list.slice(0, 6).map(a => [esc(roomName(a.rid)), `${fmt1(a.t)}° · ${a.h} %`, 'lv' + a.lvl])) +
+      `<div class="kt-x">${need.length ? esc(need[0].txt) : 'Alles gut'}</div>` };
+  }
+  if (t.type === 'status') {
+    const open = DEV.filter(d => d.type === 'contact' && d.st.open), low = DEV.filter(d => d.st.bat != null && d.st.bat < (S.batWarn || 20)), ok = !open.length && !low.length;
+    const bats = DEV.filter(d => d.st.bat != null).sort((a, b) => a.st.bat - b.st.bat);
+    return { on: ok, warn: !ok, html: head('shield', tileName(t)) + `<div class="kt-v">${ok ? '✓' : open.length + low.length}<small>${ok ? 'Alles zu · Akkus ok' : 'Hinweise'}</small></div>` +
+      listRows([...open.map(d => [esc(d.name), 'offen', 'lv3']), ...bats.slice(0, 5).map(d => [esc(d.name + ' ' + roomName(d.room)), d.st.bat + ' %', d.st.bat < (S.batWarn || 20) ? 'lv3' : ''])].slice(0, 6)) };
+  }
+  if (t.type === 'air') {
+    const j = airq(); if (!j) return null;
+    const c = j.current;
+    return { html: head('leaf', tileName(t)) + `<div class="kt-v" style="color:${aqiCol(c.european_aqi)}">${Math.round(c.european_aqi ?? 0)}<small>Luft: ${aqiTxt(c.european_aqi)}</small></div>` +
+      listRows(POLLEN.map(([k, n]) => [`<i class="pd" style="background:${polCol(c[k + '_pollen'])}"></i>${n}`, polTxt(c[k + '_pollen'])])) };
+  }
+  if (t.type === 'list') {
+    const L = (S.lists = S.lists || {})[t.id] || [], open = L.filter(x => !x.done);
+    return { html: head('list', t.title || 'Einkaufsliste') + `<div class="tl">${open.slice(0, 8).map(x => `<div class="tlr"><b>• ${esc(x.text)}</b></div>`).join('') || '<div class="kt-x">Liste ist leer</div>'}${open.length > 8 ? `<div class="kt-x">+ ${open.length - 8} weitere</div>` : ''}</div>` };
+  }
+  if (t.type === 'sun') {
+    const n = now(), a = sunTimes(n), b = sunTimes(new Date(n.getTime() + 86400000));
+    const next = a.rise && n < a.rise ? ['Aufgang', a.rise] : a.set && n < a.set ? ['Untergang', a.set] : ['Aufgang', b.rise];
+    return { html: head('sunrise', tileName(t)) + `<div class="kt-v">${next[1] ? hhmm(next[1]) : '–'}<small>${next[0]} · in ${next[1] ? durTxt(next[1] - n) : '–'}</small></div>` +
+      listRows([['Aufgang', a.rise ? hhmm(a.rise) : '–'], ['Untergang', a.set ? hhmm(a.set) : '–'], ['Tageslänge', a.rise && a.set ? durTxt(a.set - a.rise) : '–'], ['Morgen', b.rise ? hhmm(b.rise) : '–']]) };
+  }
+  if (t.type === 'people') {
+    const P = S.people || [], home = P.filter(p => p.home);
+    if (!P.length) return null;
+    return { on: home.length > 0, html: head('users', tileName(t)) + `<div class="kt-v">${home.length}<small>von ${P.length} zu Hause</small></div>` +
+      listRows(P.map(p => [`<i class="av" style="background:${p.color}">${esc(initials(p.name))}</i>${esc(p.name)}`, p.home ? 'zu Hause' : 'unterwegs', p.home ? 'on' : ''])) };
+  }
+  if (t.type === 'run') {
+    const d = BY[t.dev]; if (!d) return null;
+    const r = RUN[d.id] || { state: 'idle' }, n = Date.now();
+    const v = r.state === 'running' ? 'läuft' : r.state === 'done' ? 'fertig' : 'aus';
+    return { on: r.state === 'running', warn: r.state === 'done', html: head('washer', t.title || RUN_PROF[t.prof || 'wash'].name) +
+      `<div class="runbig ${r.state}">${ic('washer')}</div><div class="kt-v">${v}<small>${r.state === 'running' ? 'seit ' + durTxt(n - r.since) : r.state === 'done' ? 'antippen zum Quittieren' : 'bereit'}</small></div>` +
+      (r.state === 'running' ? `<div class="kt-x">${fmtW(d.st.w)}</div>` : '') };
+  }
+  if (t.type === 'waste') {
+    const ps = wastePickups(); if (!ps.length) return null;
+    const td = new Date(new Date().toDateString()), p = ps[0], diff = Math.round((p.date - td) / 86400000);
+    const show = diff <= 1, outNow = diff === 0 || (diff === 1 && new Date() >= at(new Date(), S.waste.remind || '18:00'));
+    const rest = ps.slice(show ? 1 : 0, show ? 3 : 5);
+    return { warn: show, html: head('trash', tileName(t)) + (show
+      ? `<div class="bins n${p.types.length}">${p.types.map(k => binSvg(k, outNow)).join('')}</div><div class="kt-v">${diff === 0 ? 'Heute' : 'Morgen'}<small>${esc(p.types.map(wName).join(' + '))}</small></div>${outNow ? `<div class="kt-x wout">${diff === 0 ? 'Wird heute abgeholt' : 'Rausstellen!'}</div>` : ''}`
+      : '') + `<div class="tl">${rest.map(x => `<div class="tlr"><b>${dayWord(x.date)}</b><span>${wDots(x.types)}</span></div>`).join('')}</div>` +
+      (show ? '' : `<div class="kt-x" style="margin-top:auto">${esc(ps[0].types.map(wName).join(' + '))} als Nächstes</div>`) };
+  }
+  return null;
+}
 function tileBody2(t, wide) {
   if (t.type === 'run') {
     const d = BY[t.dev]; if (!d) return { html: `<div class="kt-h">${ic('washer')}<span>Gerätelauf</span></div><div class="kt-x">Steckdose wählen – im Bearbeiten-Modus antippen</div>` };
@@ -2943,6 +3283,10 @@ function adminExtra() {
     ${climateRooms().map(r => `<div class="field"><label>${esc(r.name)} (°C von–bis)</label>${num('ckt_' + r.id + '_0', (C.temps[r.id] || [20, 22])[0], 52)}${num('ckt_' + r.id + '_1', (C.temps[r.id] || [20, 22])[1], 52)}</div>`).join('')}
     <div class="note">Stoßlüften: unter 5 °C außen 5 Min., bis 15 °C 10 Min., darüber 18 Min.</div></div>
   <div class="sectiontitle">Batterien</div><div class="card"><div class="field"><label>Warnung unter (%)</label>${num('bWarn', S.batWarn || 20)}</div></div>
+  <div class="sectiontitle">Grundriss</div><div class="card">
+    <div class="field"><label>Zurück zur Gesamtansicht nach (Sek.)</label>${num('pIdle', S.planIdle ?? 30)}</div>
+    <div class="field"><label>Steckdose „viel Verbrauch“ ab (W)</label>${num('pHigh', S.plugHigh ?? 300, 70)}</div>
+    <div class="note">0 Sekunden = nie automatisch zurück.</div></div>
   <div class="sectiontitle" id="admWaste">Müllabfuhr</div><div class="card">
     ${WTYPES.map(([k, n, col]) => { const r = (W.rules || []).find(x => x.type === k), nx = r ? ruleDates(r, new Date(new Date().toDateString()), new Date(Date.now() + 400 * 86400000))[0] : null;
       return `<div class="row" data-wr="${k}"><div class="ricon"><i class="wdot big" style="background:${col}"></i></div><div class="rtxt"><b>${n}</b><span>${esc(ruleText(r))}${nx ? ' · nächste ' + esc(fmtD(ymd(nx))) : ''}</span></div><span class="chev">${ic('chev')}</span></div>`; }).join('')}
@@ -2958,7 +3302,7 @@ function adminExtra() {
 function bindAdminExtra(el, save) {
   const C = S.climate, W = S.waste;
   const n = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(+i.value); saveSettings(); refresh(); }; };
-  n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v);
+  n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v); n('pIdle', v => S.planIdle = Math.max(0, v)); n('pHigh', v => S.plugHigh = Math.max(1, v));
   for (const r of climateRooms()) for (const k of [0, 1]) n(`ckt_${r.id}_${k}`, v => { C.temps[r.id] = C.temps[r.id] || [20, 22]; C.temps[r.id][k] = v; });
   const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
   el.querySelectorAll('[data-wr]').forEach(r => r.onclick = () => openWasteRule(r.dataset.wr));
@@ -2983,6 +3327,7 @@ function seedLog() {
 }
 seedLog();
 buildOverlay();
+devBtn(); roomBar();
 renderQuick();
 updateScene();
 window.addEventListener('resize', () => { resize(); fitView(); });
