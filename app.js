@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1761,8 +1761,8 @@ function isStandalone() {
 }
 let GAP = 0;
 function fitHeight() {
-  // iOS 26: Home-Bildschirm-App meldet weniger Höhe als der Bildschirm hat. Dann wird die Seite selbst
-  // um die fehlende Höhe verlängert und alles darin platziert (statt am abgeschnittenen Rand verankert).
+  // iOS 26: Home-Bildschirm-App bekommt weniger Höhe als der Bildschirm hat; darunter zeichnet iOS nur die
+  // Seitenfarbe (= Tab-Leisten-Farbe, siehe style.css). Erkannt → Tab-Leiste ohne zusätzlichen Abstand unten.
   const html = document.documentElement;
   let gap = 0;
   if (isStandalone()) {
@@ -1773,7 +1773,6 @@ function fitHeight() {
   }
   GAP = gap;
   html.classList.toggle('gapfix', gap > 0);
-  html.style.setProperty('--gapfix', gap + 'px');
 }
 window.addEventListener('resize', fitHeight);
 window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
