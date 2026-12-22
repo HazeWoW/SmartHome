@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.2.3';
+const VERSION = '0.3';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -51,11 +51,22 @@ const IC = {
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
   back: '<path d="M21 6H9l-6 6 6 6h12z"/><path d="M16 10l-4 4M12 10l4 4"/>',
+  speaker: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><circle cx="12" cy="14.5" r="3.2"/><circle cx="12" cy="7" r="1.1"/>',
+  soundbar: '<rect x="2" y="9" width="20" height="6" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/>',
+  note: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  play: '<path d="M7 4.5l12 7.5-12 7.5z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  prev: '<path d="M18 5.5L9 12l9 6.5zM6 5v14"/>',
+  next: '<path d="M6 5.5L15 12l-9 6.5zM18 5v14"/>',
+  vol: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12"/>',
+  mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9.5l4.5 5M21.5 9.5l-4.5 5"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.7-.9 1.4-1.8-.3-.9.3-1.8 1.3-1.8H17a4 4 0 0 0 4-4c0-5.6-4-10.4-9-10.4z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>',
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
-const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact' };
-const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt' };
+const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact', speaker: 'speaker' };
+const devIcon = d => d.icon || TYPE_IC[d.type];
+const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt', speaker: 'Lautsprecher' };
 
 /* ---------------- Einstellungen ---------------- */
 const LS = 'wohnwerk.settings.v1';
@@ -70,6 +81,12 @@ function loadSettings() {
   S.customDevices = s.customDevices || [];
   S.deleted = s.deleted || [];
   S.pin = s.pin || null;
+  if ((S.migr || 0) < 3) { // v0.3: Sonos in Schnellaktionen
+    const add = { q_aus: { sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause' }, q_kino: { sp_wz: 'play' } };
+    for (const q of S.quick) if (add[q.id]) q.acts = Object.assign({}, add[q.id], q.acts || {});
+    if (!['modern', 'steam', 'cyber'].includes(S.style)) S.style = 'modern';
+    S.migr = 3;
+  }
 }
 function saveSettings() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 loadSettings();
@@ -96,6 +113,15 @@ const SOL = () => DEV.find(d => d.type === 'solar');
 buildDevices();
 const roomName = id => ROOMS[id]?.name || id;
 
+/* Sonos-Demo: erfundene Titel */
+const TRACKS = [['Morgenlicht', 'Café Lounge'], ['Kupferstadt', 'The Brass Valves'], ['Neonregen', 'Synthwave FM'], ['Dämmerung', 'Lo-Fi Berlin'],
+  ['Taktgeber', 'Elektro Kollektiv'], ['Sonntag', 'Acoustic Room'], ['Nachtzug', 'Midnight Drive'], ['Hinterhof', 'Indie Radio'], ['Filmabend', 'TV-Ton']];
+const trackOf = s => TRACKS[(s.idx || 0) % TRACKS.length];
+const durOf = s => 175 + ((s.idx || 0) * 37) % 95;
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function syncGroup(leader) {
+  for (const m of DEV) if (m.type === 'speaker' && m.st.group === leader.id) { m.st.playing = leader.st.playing; m.st.idx = leader.st.idx; m.st.pos = leader.st.pos; }
+}
 function isOn(d) {
   const s = d.st;
   switch (d.type) {
@@ -107,6 +133,7 @@ function isOn(d) {
     case 'camera': return !!s.online;
     case 'solar': return s.pv > 0;
     case 'contact': return !!s.open;
+    case 'speaker': return !!s.playing;
   }
 }
 function coverText(s) {
@@ -126,6 +153,7 @@ function valText(d) {
     case 'camera': return s.online ? 'Online' + (s.last ? ' · ' + hhmm(s.last) : '') : 'Offline';
     case 'solar': return `${fmtW(s.pv)} · Akku ${Math.round(s.soc)} %`;
     case 'contact': return s.open ? 'Offen' : 'Geschlossen';
+    case 'speaker': { const t = trackOf(s); return (s.playing ? '▶ ' + t[0] : 'Pausiert') + ' · ' + (s.muted ? 'stumm' : s.vol + ' %') + (s.group ? ' · Gruppe' : ''); }
   }
 }
 function badgeText(d) {
@@ -137,6 +165,7 @@ function badgeText(d) {
     case 'thermostat': return fmt1(s.cur) + '°';
     case 'motion': return fmt1(s.temp) + '°';
     case 'solar': return fmtW(s.pv);
+    case 'speaker': return s.playing ? (s.muted ? 'stumm' : s.vol + '%') : '';
     default: return '';
   }
 }
@@ -171,12 +200,22 @@ function sunElev(date, lat, lon) {
 }
 let SCENE = { elev: 0, day: 1, amb: 1, dark: false };
 function updateScene() {
+  T = THEMES[S.style] || THEMES.modern;
   const el = sunElev(now(), S.lat, S.lon);
   const day = smooth(-7, 8, el);
-  const dark = S.themeMode === 'dark' || (S.themeMode === 'auto' && el < -3);
-  SCENE = { elev: el, day, amb: lerp(0.42, 1, day), dark };
-  document.documentElement.classList.toggle('dark', dark);
-  const m = $('meta[name=theme-color]'); if (m) m.content = dark ? '#0b1017' : '#eef1f5';
+  const night = S.themeMode === 'dark' || (S.themeMode === 'auto' && el < -3);
+  const dark = S.style === 'cyber' ? true : night;
+  SCENE = { elev: el, day, amb: lerp(T.amb[0], T.amb[1], day), dark };
+  const cl = document.documentElement.classList;
+  for (const k of Object.keys(THEMES)) cl.toggle('th-' + k, S.style === k);
+  cl.toggle('dark', dark); cl.toggle('day', !night);
+  const m = $('meta[name=theme-color]');
+  if (m) { const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); if (bg) m.content = bg; }
+}
+function applyTheme(anim) {
+  updateScene(); dirty = true;
+  if (anim && S.style === 'cyber') { const a = $('#app'); a.classList.remove('glitch'); void a.offsetWidth; a.classList.add('glitch'); setTimeout(() => a.classList.remove('glitch'), 520); }
+  refresh(); if (curTab === 'v-energy') renderEnergy();
 }
 
 /* ---------------- Simulation ---------------- */
@@ -199,6 +238,7 @@ function consumption() {
     else if (d.type === 'light') w += 0.4;
     if (d.type === 'switch' && d.st.on) w += d.watt || 15;
     if (d.type === 'plug') w += d.st.on ? d.st.w : 0;
+    if (d.type === 'speaker') w += d.home ? (d.st.playing ? 38 + d.st.vol * 0.4 : 9) : (d.st.playing ? 9 + d.st.vol * 0.12 : 3.5);
   }
   return w;
 }
@@ -223,6 +263,11 @@ function simTick() {
       if (coffeeSpike > 0) { coffeeSpike -= dt; d.st.w = 1250 + 60 * Math.random(); } else { d.st.w = 2.5; if (Math.random() < 0.004 * dt) coffeeSpike = 35; }
     } else d.st.w = (d.watt || 20) * (0.92 + 0.16 * Math.random());
     d.st.today += d.st.w * dt / 3600 / 1000;
+  }
+  // Sonos
+  for (const d of DEV) if (d.type === 'speaker' && d.st.playing && !d.st.group) {
+    d.st.pos += dt; if (d.st.pos >= durOf(d.st)) { d.st.pos = 0; d.st.idx = (d.st.idx || 0) + 1; }
+    syncGroup(d);
   }
   // Thermostat
   for (const d of DEV.filter(x => x.type === 'thermostat')) {
@@ -260,13 +305,19 @@ function setDev(id, patch, quiet) {
   const was = valText(d);
   if (d.type === 'cover' && 'pos' in patch) { d.st.target = clamp(patch.pos, 0, 100); delete patch.pos; startCover(); }
   Object.assign(d.st, patch);
+  if (d.type === 'speaker' && ('playing' in patch || 'idx' in patch || 'pos' in patch)) {
+    const lead = d.st.group && BY[d.st.group] ? BY[d.st.group] : d;
+    if (lead !== d) for (const k of ['playing', 'idx', 'pos']) if (k in patch) lead.st[k] = patch[k];
+    syncGroup(lead);
+  }
   if (d.type === 'plug' && patch.on === false) d.st.w = 0;
   if (d.type === 'plug' && patch.on === true) d.st.w = d.id === 'p_wm' ? 2 : (d.watt || 20);
-  if (!quiet && was !== valText(d)) log('switch', TYPE_IC[d.type], `${d.name} (${roomName(d.room)}) · ${d.type === 'cover' ? (d.st.target >= 100 ? 'öffnen' : d.st.target <= 0 ? 'schließen' : 'auf ' + d.st.target + ' %') : valText(d)}`);
+  if (!quiet && was !== valText(d)) log('switch', devIcon(d), `${d.name} (${roomName(d.room)}) · ${d.type === 'cover' ? (d.st.target >= 100 ? 'öffnen' : d.st.target <= 0 ? 'schließen' : 'auf ' + d.st.target + ' %') : valText(d)}`);
   sim.cons = consumption();
   refresh();
 }
 function toggleDev(d) {
+  if (d.type === 'speaker') return setDev(d.id, { playing: !d.st.playing });
   if (d.type === 'cover') return setDev(d.id, { pos: d.st.target > 0 ? 0 : 100 });
   if ('on' in d.st) setDev(d.id, { on: !d.st.on });
 }
@@ -287,6 +338,9 @@ function startCover() {
 function applyAct(d, a) {
   if (!a) return;
   const [k, v] = a.split(':');
+  if (k === 'play') return setDev(d.id, { playing: true }, true);
+  if (k === 'pause') return setDev(d.id, { playing: false }, true);
+  if (k === 'vol') return setDev(d.id, { vol: +v, muted: false }, true);
   if (k === 'off') return setDev(d.id, { on: false }, true);
   if (k === 'on') return setDev(d.id, v ? { on: true, bri: +v } : { on: true }, true);
   if (k === 'pos') return setDev(d.id, { pos: +v }, true);
@@ -343,10 +397,10 @@ const roomAt = (x, y) => FLOOR.rooms.find(r => r.rects.some(q => x >= q[0] && x 
 const zoneAt = (x, y) => roomAt(x, y)?.zone;
 const BOXES = [];
 function addBox(x1, y1, x2, y2, z1, z2, col, extra = {}) {
-  const lx = x2 - x1, ly = y2 - y1, n = Math.max(1, Math.ceil(Math.max(lx, ly) / 0.35));
+  const lx = x2 - x1, ly = y2 - y1, n = Math.max(1, Math.ceil(Math.max(lx, ly) / 0.35)), horiz = lx >= ly;
   for (let i = 0; i < n; i++) {
-    const b = lx >= ly ? [x1 + lx * i / n, y1, x1 + lx * (i + 1) / n, y2] : [x1, y1 + ly * i / n, x2, y1 + ly * (i + 1) / n];
-    BOXES.push(Object.assign({ r: b, z1, z2, col: hex(col) }, extra));
+    const b = horiz ? [x1 + lx * i / n, y1, x1 + lx * (i + 1) / n, y2] : [x1, y1 + ly * i / n, x2, y1 + ly * (i + 1) / n];
+    BOXES.push(Object.assign({ r: b, z1, z2, col: hex(col), horiz, first: i === 0, last: i === n - 1, rnd: Math.random() }, extra));
   }
 }
 function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
@@ -355,7 +409,6 @@ function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (
     const h = w.t / 2, horiz = w.a[1] === w.b[1];
     const x1 = Math.min(w.a[0], w.b[0]) - (horiz ? 0 : h), x2 = Math.max(w.a[0], w.b[0]) + (horiz ? 0 : h);
     const y1 = Math.min(w.a[1], w.b[1]) - (horiz ? h : 0), y2 = Math.max(w.a[1], w.b[1]) + (horiz ? h : 0);
-    // Zone für Licht: Punkt leicht innen
     const mx = (w.a[0] + w.b[0]) / 2, my = (w.a[1] + w.b[1]) / 2;
     const zone = zoneAt(mx + (horiz ? 0 : -0.3), my + (horiz ? -0.3 : 0)) || zoneAt(mx + (horiz ? 0 : 0.3), my + (horiz ? 0.3 : 0));
     const kind = w.kind || 'wall';
@@ -374,11 +427,53 @@ function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (
   }
 })();
 
+/* ---------------- Design-Paletten für den Grundriss ---------------- */
+const mixC = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
+const TILE_ROOMS = ['bad', 'kueche', 'hwr'];
+const THEMES = {
+  modern: {
+    name: 'Schlicht & modern',
+    amb: [0.42, 1], night: [18, 26, 46], nightK: 0.22,
+    sky: { dayTop: [220, 231, 242], dayBot: [240, 244, 248], nightTop: [8, 13, 24], nightBot: [18, 26, 42], dusk: [244, 190, 150] },
+    wall: [236, 231, 223], rail: [159, 180, 196], rollo: [141, 147, 156], slab: [143, 135, 124],
+    floor: rm => hex(rm.floor), furn: c => c,
+    glass: night => [lerp(168, 40, night), lerp(205, 62, night), lerp(230, 96, night)], glassA: 0.6,
+    door: [125, 106, 85], door2: [187, 169, 143], lines: [0, 0, 0], tiles: true, planks: false, grid: false,
+    lamp: c => c, glow: 1, sun: [255, 238, 205], heat: '#ff7a1a', flash: '#4c8dff', edges: null,
+  },
+  steam: {
+    name: 'Steampunk',
+    amb: [0.4, 1], night: [34, 18, 10], nightK: 0.3,
+    sky: { dayTop: [226, 208, 172], dayBot: [240, 226, 196], nightTop: [20, 12, 8], nightBot: [44, 28, 18], dusk: [214, 120, 70] },
+    wall: [150, 70, 44], rail: [176, 138, 62], rollo: [110, 74, 44], slab: [74, 46, 28],
+    floor: rm => rm.outdoor ? [112, 80, 52] : TILE_ROOMS.includes(rm.id) ? [86, 92, 74] : [104, 66, 38],
+    furn: c => mixC(c, [128, 82, 44], 0.55).map((v, i) => v * [1.02, 0.94, 0.82][i]),
+    glass: night => mixC([214, 170, 96], [70, 44, 20], night), glassA: 0.55,
+    door: [70, 40, 22], door2: [176, 138, 62], lines: [30, 16, 8], tiles: true, planks: true, grid: false,
+    lamp: c => mixC(c, [255, 168, 78], 0.4), glow: 1.15, sun: [255, 206, 140], heat: '#d2691e', flash: '#e0a040',
+    edges: null, brick: true,
+  },
+  cyber: {
+    name: 'Cyberpunk',
+    amb: [0.5, 0.72], night: [10, 6, 24], nightK: 0.25,
+    sky: { dayTop: [32, 35, 45], dayBot: [44, 46, 58], nightTop: [5, 6, 11], nightBot: [16, 8, 28], dusk: [90, 20, 80] },
+    wall: [26, 30, 42], rail: [0, 229, 255], rollo: [40, 30, 60], slab: [10, 12, 20],
+    floor: rm => rm.outdoor ? [16, 18, 28] : [20, 22, 33],
+    furn: c => mixC(c, [34, 36, 52], 0.82),
+    glass: () => [0, 200, 255], glassA: 0.22,
+    door: [255, 43, 214], door2: [0, 229, 255], lines: [255, 43, 214], tiles: false, planks: false, grid: true,
+    lamp: c => { const m = Math.max(...c); return c.map(v => clamp((v / m) ** 2.2 * 255, 0, 255)); }, glow: 1.35,
+    sun: [150, 230, 255], heat: '#ff9f1c', flash: '#ff2bd6',
+    edges: { wall: [0, 229, 255], furn: [255, 43, 214], glass: [0, 229, 255], rollo: [245, 255, 59] },
+  },
+};
+let T = THEMES.modern;
+
 /* Licht */
 function lightsOn() {
   return DEV.filter(d => (d.type === 'light' || d.type === 'switch') && d.st.on && !d.hidden).map(d => ({
     x: d.x, y: d.y, zone: ROOMS[d.room]?.zone, r: d.radius || 2.5,
-    bri: d.type === 'light' ? d.st.bri / 100 : 0.9, c: hex(d.type === 'light' ? d.st.color : '#fff0d8') }));
+    bri: d.type === 'light' ? d.st.bri / 100 : 0.9, c: T.lamp(hex(d.type === 'light' ? d.st.color : '#fff0d8')) }));
 }
 function lightAt(x, y, zone, L) {
   let r = 0, g = 0, b = 0;
@@ -392,12 +487,12 @@ function lightAt(x, y, zone, L) {
 function shade(col, face, x, y, zone, L) {
   const amb = SCENE.amb, k = amb * face;
   const [lr, lg, lb] = lightAt(x, y, zone, L);
-  const add = (1 - amb * 0.75) * 1.4;
-  const nt = (1 - SCENE.day) * 0.22;
+  const add = (1 - amb * 0.75) * 1.4 * T.glow;
+  const nt = (1 - SCENE.day) * T.nightK, N = T.night;
   const c = [col[0] * (k + lr * add * face), col[1] * (k + lg * add * face), col[2] * (k + lb * add * face)];
-  return [lerp(c[0], 18, nt), lerp(c[1], 26, nt), lerp(c[2], 46, nt)].map(v => clamp(Math.round(v), 0, 255));
+  return [lerp(c[0], N[0], nt), lerp(c[1], N[1], nt), lerp(c[2], N[2], nt)].map(v => clamp(Math.round(v), 0, 255));
 }
-const rgb = (c, a = 1) => a === 1 ? `rgb(${c[0]},${c[1]},${c[2]})` : `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const rgb = (c, a = 1) => a === 1 ? `rgb(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])})` : `rgba(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])},${a})`;
 
 function poly(pts, fill) {
   ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
@@ -415,27 +510,69 @@ function zonePath(zone) {
     const p = rectPath(q); ctx.moveTo(p[0][0], p[0][1]); for (let i = 1; i < 4; i++) ctx.lineTo(p[i][0], p[i][1]); ctx.closePath();
   }
 }
+function boxBase(b) {
+  if (b.wall) {
+    if (T.brick) { const v = 0.9 + b.rnd * 0.2; return T.wall.map(c => c * v); }
+    return T.wall;
+  }
+  if (b.rollo) return T.rollo;
+  if (b.rail) return T.rail;
+  if (b.furn) { b._fc = b._fc || {}; return b._fc[S.style] || (b._fc[S.style] = T.furn(b.col)); }
+  return b.col;
+}
+function neonLine(pts, col, a) {
+  ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]);
+  ctx.strokeStyle = rgb(col, 0.18 * a); ctx.lineWidth = 4; ctx.stroke();
+  ctx.strokeStyle = rgb(col, 0.95 * a); ctx.lineWidth = 1.1; ctx.stroke();
+}
 function drawBox(b, L, override) {
   const [X1, Y1, X2, Y2] = rotRect(...b.r);
   const z1 = override?.z1 ?? b.z1, z2 = override?.z2 ?? b.z2;
   const cx = (b.r[0] + b.r[2]) / 2, cy = (b.r[1] + b.r[3]) / 2;
   const alpha = override?.alpha ?? 1;
-  const col = override?.col || b.col;
+  const col = override?.col || boxBase(b);
   const top = b.wall ? 1.08 : 1, fx = 0.84, fy = 0.7;
   const c = f => rgb(shade(col, f, cx, cy, b.zone, L), alpha);
   poly([projR(X2, Y1, z1), projR(X2, Y2, z1), projR(X2, Y2, z2), projR(X2, Y1, z2)], c(fx));
   poly([projR(X1, Y2, z1), projR(X2, Y2, z1), projR(X2, Y2, z2), projR(X1, Y2, z2)], c(fy));
   poly([projR(X1, Y1, z2), projR(X2, Y1, z2), projR(X2, Y2, z2), projR(X1, Y2, z2)], c(top));
+  if (T.edges) {
+    const ec = b.wall ? T.edges.wall : b.rollo ? T.edges.rollo : b.glass ? T.edges.glass : T.edges.furn;
+    const ea = b.furn ? 0.55 : b.glass ? 0.6 : 0.9;
+    const [x1, y1, x2, y2] = b.r, P = (x, y, z) => proj(x, y, z);
+    // lange Kanten oben immer, Stirnkanten nur am echten Ende (sonst Leiter-Muster)
+    if (b.horiz) {
+      neonLine([P(x1, y1, z2), P(x2, y1, z2)], ec, ea); neonLine([P(x1, y2, z2), P(x2, y2, z2)], ec, ea);
+      if (b.first) { neonLine([P(x1, y1, z2), P(x1, y2, z2)], ec, ea); neonLine([P(x1, y2, z1), P(x1, y2, z2)], ec, ea * 0.6); }
+      if (b.last) { neonLine([P(x2, y1, z2), P(x2, y2, z2)], ec, ea); neonLine([P(x2, y2, z1), P(x2, y2, z2)], ec, ea * 0.6); }
+    } else {
+      neonLine([P(x1, y1, z2), P(x1, y2, z2)], ec, ea); neonLine([P(x2, y1, z2), P(x2, y2, z2)], ec, ea);
+      if (b.first) { neonLine([P(x1, y1, z2), P(x2, y1, z2)], ec, ea); neonLine([P(x2, y1, z1), P(x2, y1, z2)], ec, ea * 0.6); }
+      if (b.last) { neonLine([P(x1, y2, z2), P(x2, y2, z2)], ec, ea); neonLine([P(x2, y2, z1), P(x2, y2, z2)], ec, ea * 0.6); }
+    }
+  }
 }
 
 function skyColors() {
-  const e = SCENE.elev, day = SCENE.day;
+  const e = SCENE.elev, day = SCENE.day, k = T.sky;
   const dusk = Math.max(0, 1 - Math.abs(e - 1) / 9) * 0.9;
-  const dayTop = [220, 231, 242], dayBot = [240, 244, 248], nightTop = [8, 13, 24], nightBot = [18, 26, 42], duskC = [244, 190, 150];
-  const mix = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
-  let top = mix(nightTop, dayTop, day), bot = mix(nightBot, dayBot, day);
-  bot = mix(bot, duskC, dusk * 0.55); top = mix(top, [120, 110, 160], dusk * 0.25);
-  return [rgb(top.map(Math.round)), rgb(bot.map(Math.round))];
+  let top = mixC(k.nightTop, k.dayTop, day), bot = mixC(k.nightBot, k.dayBot, day);
+  bot = mixC(bot, k.dusk, dusk * 0.55); top = mixC(top, [120, 110, 160], dusk * 0.2);
+  return [rgb(top), rgb(bot)];
+}
+function roomFill(rm, color, alpha) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = color;
+  for (const q of rm.rects) { const p = rectPath(q); ctx.beginPath(); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+}
+function roomClip(rm) { ctx.beginPath(); for (const q of rm.rects) { const p = rectPath(q); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); } ctx.clip(); }
+function gridLines(rm, step, col, a, dirs = 'xy') {
+  ctx.save(); roomClip(rm); ctx.strokeStyle = rgb(col, a); ctx.lineWidth = 1;
+  for (const q of rm.rects) {
+    if (dirs.includes('x')) for (let x = q[0]; x <= q[2] + 0.01; x += step) { ctx.beginPath(); ctx.moveTo(...proj(x, q[1])); ctx.lineTo(...proj(x, q[3])); ctx.stroke(); }
+    if (dirs.includes('y')) for (let y = q[1]; y <= q[3] + 0.01; y += step) { ctx.beginPath(); ctx.moveTo(...proj(q[0], y)); ctx.lineTo(...proj(q[2], y)); ctx.stroke(); }
+  }
+  ctx.restore();
 }
 
 function render() {
@@ -444,6 +581,11 @@ function render() {
   const [st, sb] = skyColors();
   const gr = ctx.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, st); gr.addColorStop(1, sb);
   ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+  if (S.style === 'cyber') { // Horizont-Raster
+    ctx.save(); ctx.strokeStyle = 'rgba(255,43,214,.07)'; ctx.lineWidth = 1;
+    for (let y = H * 0.15; y < H; y += 26) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    ctx.restore();
+  }
   const L = lightsOn();
   const tnow = performance.now();
 
@@ -455,37 +597,26 @@ function render() {
   slabs.sort((a, b) => a.d - b.d);
   for (const s of slabs) {
     const [X1, Y1, X2, Y2] = rotRect(...s.q), z1 = s.rm.outdoor ? -0.08 : -0.16;
-    const base = hex(s.rm.floor), side = hex('#8f877c');
+    const base = T.floor(s.rm), side = T.slab;
     const sh = f => rgb(shade(side, f, 0, 0, null, []));
     poly([projR(X2, Y1, z1), projR(X2, Y2, z1), projR(X2, Y2, 0), projR(X2, Y1, 0)], sh(0.8));
     poly([projR(X1, Y2, z1), projR(X2, Y2, z1), projR(X2, Y2, 0), projR(X1, Y2, 0)], sh(0.66));
     poly([projR(X1, Y1, 0), projR(X2, Y1, 0), projR(X2, Y2, 0), projR(X1, Y2, 0)], rgb(shade(base, 1, 0, 0, null, [])));
+    if (T.edges) neonLine([projR(X2, Y1, 0), projR(X2, Y2, 0), projR(X1, Y2, 0)], [0, 229, 255], 0.35);
   }
-  // Terrassendielen
-  const ter = ROOMS.terrasse;
-  if (ter) {
-    ctx.save(); zonePath('aussen'); ctx.clip();
-    ctx.strokeStyle = `rgba(0,0,0,${0.08 * SCENE.amb})`; ctx.lineWidth = 1;
-    const q = ter.rects[0];
-    for (let x = q[0]; x <= q[2]; x += 0.25) { const a = proj(x, q[1]), b = proj(x, q[3]); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
-    ctx.restore();
-  }
-  // Fliesen Bad/Küche
-  for (const id of ['bad', 'kueche', 'hwr']) {
-    const rm = ROOMS[id]; if (!rm) continue;
-    ctx.save(); ctx.beginPath(); for (const q of rm.rects) { const p = rectPath(q); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); } ctx.clip();
-    ctx.strokeStyle = `rgba(0,0,0,${0.06 * SCENE.amb + 0.02})`; ctx.lineWidth = 1;
-    for (const q of rm.rects) {
-      for (let x = q[0]; x <= q[2] + 0.01; x += 0.4) { ctx.beginPath(); ctx.moveTo(...proj(x, q[1])); ctx.lineTo(...proj(x, q[3])); ctx.stroke(); }
-      for (let y = q[1]; y <= q[3] + 0.01; y += 0.4) { ctx.beginPath(); ctx.moveTo(...proj(q[0], y)); ctx.lineTo(...proj(q[2], y)); ctx.stroke(); }
-    }
-    ctx.restore();
+  // Bodenstruktur je Design
+  for (const rm of FLOOR.rooms) {
+    if (T.grid) gridLines(rm, 0.5, T.lines, 0.16 + 0.06 * (1 - SCENE.day));
+    else if (rm.outdoor) gridLines(rm, 0.25, T.lines, 0.09 * SCENE.amb + 0.03, 'x');
+    else if (TILE_ROOMS.includes(rm.id)) { if (T.tiles) gridLines(rm, 0.4, T.lines, 0.06 * SCENE.amb + 0.03); }
+    else if (T.planks) gridLines(rm, 0.22, T.lines, 0.18 * SCENE.amb + 0.05, 'y');
   }
   // Türen (Schwelle)
   for (const d of FLOOR.doors) {
     const horiz = d.a[1] === d.b[1], t = 0.1;
     const q = horiz ? [Math.min(d.a[0], d.b[0]), d.a[1] - t, Math.max(d.a[0], d.b[0]), d.a[1] + t] : [d.a[0] - t, Math.min(d.a[1], d.b[1]), d.a[0] + t, Math.max(d.a[1], d.b[1])];
-    poly(rectPath(q, 0.005), rgb(shade(hex(d.main ? '#7d6a55' : '#bba98f'), 1, 0, 0, null, [])));
+    if (T.edges) neonLine([...rectPath(q, 0.005), rectPath(q, 0.005)[0]], d.main ? T.door : T.door2, 0.8);
+    else poly(rectPath(q, 0.005), rgb(shade(d.main ? T.door : T.door2, 1, 0, 0, null, [])));
   }
   // Sonnenlicht durch Südfenster
   if (SCENE.elev > 1) {
@@ -498,8 +629,8 @@ function render() {
       const shift = 0.35 * depth;
       const pts = [proj(a, y), proj(b, y), proj(b - shift, y - depth * open), proj(a - shift, y - depth * open)];
       ctx.save(); zonePath(zoneAt((a + b) / 2, y - 0.3)); ctx.clip();
-      ctx.globalAlpha = 0.28 * open * smooth(1, 10, SCENE.elev);
-      poly(pts, 'rgb(255,238,205)'); ctx.restore();
+      ctx.globalAlpha = 0.28 * open * smooth(1, 10, SCENE.elev) * (S.style === 'cyber' ? 0.5 : 1);
+      poly(pts, rgb(T.sun)); ctx.restore();
     }
   }
   // Lichtkegel am Boden
@@ -508,7 +639,7 @@ function render() {
     ctx.save(); zonePath(l.zone); ctx.clip();
     const p = proj(l.x, l.y, 0);
     ctx.translate(p[0], p[1]); ctx.scale(Math.SQRT2 * COS * view.scale, Math.SQRT2 * SIN * view.scale);
-    const a = (0.22 + 0.95 * (1 - SCENE.amb * 0.85)) * Math.pow(l.bri, 0.55);
+    const a = clamp((0.22 + 0.95 * (1 - SCENE.amb * 0.85)) * Math.pow(l.bri, 0.55) * T.glow, 0, 1);
     const g = ctx.createRadialGradient(0, 0, 0, 0, 0, l.r);
     g.addColorStop(0, rgb(l.c, a)); g.addColorStop(0.5, rgb(l.c, a * 0.55)); g.addColorStop(1, rgb(l.c, 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, l.r, 0, Math.PI * 2); ctx.fill();
@@ -517,17 +648,11 @@ function render() {
   ctx.restore();
   // Heizung / Bewegung als Raumtönung
   let anim = false;
-  for (const d of DEV) if (d.type === 'thermostat' && isOn(d)) {
-    ctx.save(); ctx.globalAlpha = 0.09; ctx.fillStyle = '#ff7a1a';
-    for (const q of ROOMS[d.room].rects) { const p = rectPath(q); ctx.beginPath(); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); ctx.fill(); }
-    ctx.restore();
-  }
+  for (const d of DEV) if (d.type === 'thermostat' && isOn(d) && ROOMS[d.room]) roomFill(ROOMS[d.room], T.heat, 0.09);
   for (const [rid, ts] of Object.entries(flashes)) {
-    const age = (tnow - ts) / 1000; if (age > 3) { delete flashes[rid]; continue; }
+    const age = (tnow - ts) / 1000; if (age > 3 || !ROOMS[rid]) { delete flashes[rid]; continue; }
     anim = true;
-    ctx.save(); ctx.globalAlpha = 0.22 * (1 - age / 3) * (0.6 + 0.4 * Math.sin(age * 9)); ctx.fillStyle = '#4c8dff';
-    for (const q of ROOMS[rid].rects) { const p = rectPath(q); ctx.beginPath(); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); ctx.fill(); }
-    ctx.restore();
+    roomFill(ROOMS[rid], T.flash, 0.22 * (1 - age / 3) * (0.6 + 0.4 * Math.sin(age * 9)));
   }
   // Wände, Fenster, Rollos, Möbel – sortiert
   const items = [];
@@ -541,7 +666,7 @@ function render() {
       o = { z1: WALL_H - (WALL_H - b.sill) * frac, z2: WALL_H };
     } else if (b.glass) {
       const night = 1 - SCENE.day;
-      o = { alpha: b.rail ? 0.45 : 0.6, col: b.rail ? b.col : [Math.round(lerp(168, 40, night)), Math.round(lerp(205, 62, night)), Math.round(lerp(230, 96, night))] };
+      o = { alpha: b.rail ? (T.edges ? 0.25 : 0.45) : T.glassA, col: b.rail ? T.rail : T.glass(night) };
     }
     items.push({ b, o, d: (r[0] + r[2]) / 2 + (r[1] + r[3]) / 2 + (o?.z1 ?? b.z1) * 0.002 + (b.rollo ? 0.001 : 0) });
   }
@@ -562,7 +687,7 @@ function buildOverlay() {
   for (const d of DEV) {
     const el = document.createElement('div');
     el.className = `badge ${d.type}`; el.dataset.id = d.id;
-    el.innerHTML = `<div class="dot">${ic(TYPE_IC[d.type])}</div><div class="val"></div>`;
+    el.innerHTML = `<div class="dot">${ic(devIcon(d))}</div><div class="val"></div>`;
     overlay.appendChild(el); d._el = el;
   }
 }
@@ -726,7 +851,7 @@ function onTap(g) {
   }
   if (g.bid) {
     const d = BY[g.bid];
-    if (['light', 'switch', 'plug', 'cover'].includes(d.type)) toggleDev(d); else openDevice(d);
+    if (['light', 'switch', 'plug', 'cover', 'speaker'].includes(d.type)) toggleDev(d); else openDevice(d);
     return;
   }
   const rm = hitRoom(g.sx, g.sy);
@@ -737,6 +862,17 @@ $('#rotL').onclick = () => { view.rot = (view.rot + 3) % 4; fitView(); };
 $('#rotR').onclick = () => { view.rot = (view.rot + 1) % 4; fitView(); };
 $('#recenter').onclick = () => fitView();
 $('#editBtn').onclick = () => editMode ? stopEdit() : startEdit();
+$('#themeBtn').innerHTML = ic('palette');
+$('#themeBtn').onclick = () => openThemePicker();
+const THEME_OPTS = [['modern', 'Schlicht & modern', 'Hell und klar, folgt dem Sonnenstand'], ['steam', 'Steampunk', 'Kupfer, Messing, Rost und Gaslicht'], ['cyber', 'Cyberpunk', 'Neon auf Dunkelgrau, nachts fast schwarz']];
+function openThemePicker() {
+  openSheet(shead('palette', 'Design', 'Gilt für die ganze App') + `<div class="themes">${THEME_OPTS.map(([k, n, dsc]) =>
+    `<button class="themecard tc-${k} ${S.style === k ? 'on' : ''}" data-th="${k}"><span class="tprev"><i></i><i></i><i></i></span><b>${n}</b><span>${dsc}</span></button>`).join('')}</div>`,
+  r => r.querySelectorAll('[data-th]').forEach(b => b.onclick = () => {
+    S.style = b.dataset.th; saveSettings(); applyTheme(true);
+    r.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('on', x === b));
+  }));
+}
 
 /* Bearbeiten-Modus */
 let editMode = false, placing = null;
@@ -853,7 +989,7 @@ function shead(icn, title, sub) {
 function devRow(d) {
   const tog = ['light', 'switch', 'plug'].includes(d.type);
   return `<div class="row" data-dev="${d.id}">
-    <div class="ricon ${d.type}" data-ric="${d.id}">${ic(TYPE_IC[d.type])}</div>
+    <div class="ricon ${d.type}" data-ric="${d.id}">${ic(devIcon(d))}</div>
     <div class="rtxt"><b>${esc(d.name)}</b><span data-val="${d.id}"></span></div>
     ${tog ? `<label class="tog"><input type="checkbox" data-tog="${d.id}"><span></span></label>` : `<span class="chev">${ic('chev')}</span>`}
   </div>`;
@@ -885,7 +1021,7 @@ function setSliderVal(el, v) { if (!el || el.isBusy?.()) return; el.value = v; e
 function openDevice(d) {
   if (!d) return;
   const sub = `${roomName(d.room)} · ${d.brand}${d.model ? ' ' + d.model : ''}`;
-  let h = shead(TYPE_IC[d.type], d.name, sub), mount, upd;
+  let h = shead(devIcon(d), d.name, sub), mount, upd;
   const s = d.st;
   if (d.type === 'light' || d.type === 'switch' || d.type === 'plug') {
     h += `<div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><label class="tog"><input type="checkbox" data-tog="${d.id}"><span></span></label></div></div>`;
@@ -949,6 +1085,59 @@ function openDevice(d) {
     mount = r => $('#toEnergy', r).onclick = () => { closeSheet(); showTab('v-energy'); };
     upd = () => { $('#sp').textContent = fmtW(d.st.pv); $('#ss').textContent = Math.round(d.st.soc) + ' %'; $('#so').textContent = fmtW(d.st.out); $('#sy').textContent = fmt1(todayYield()) + ' kWh'; };
   }
+  if (d.type === 'speaker') {
+    h += `<div class="ctl spk"><div class="albumart">${ic('note')}</div><div class="spkinfo"><b id="spT"></b><span id="spA"></span><span class="sub" id="spSrc"></span></div></div>
+      <div class="ctl"><div class="prog"><i id="spP"></i></div><div class="lbl" style="margin:6px 0 2px"><span id="spPos"></span><span id="spDur"></span></div>
+        <div class="transport"><button data-sp="prev">${ic('prev')}</button><button data-sp="play" class="big" id="spPlay"></button><button data-sp="next">${ic('next')}</button></div></div>
+      <div class="ctl"><div class="lbl">Lautstärke <b id="spVL"></b></div><div class="volrow"><button id="spMute" class="mutebtn"></button>${slider('spV', d.st.vol)}</div></div>`;
+    if (d.home) h += `<div class="ctl">${[['sub', 'Subwoofer'], ['surround', 'Surround (2× Play:1)'], ['night', 'Nachtmodus'], ['speech', 'Sprachverbesserung']].map(([k, n]) => `<div class="ctlrow tline"><b>${n}</b><label class="tog"><input type="checkbox" data-ht="${k}"><span></span></label></div>`).join('')}</div>`;
+    h += `<div class="sectiontitle">Gruppe</div><div class="card" id="spGrp"></div>`;
+    if (d.s1) h += `<div class="sub" style="margin:-4px 2px 6px">Diese Play:5 (1. Generation) läuft nach aktuellem Stand nur mit Sonos S1 und lässt sich daher nicht mit S2-Lautsprechern gruppieren.</div>`;
+    const grp = r => {
+      const el = $('#spGrp', r || document); if (!el) return;
+      const lead = d.st.group ? BY[d.st.group] : null;
+      if (lead) {
+        el.innerHTML = `<div class="row"><div class="ricon on">${ic(devIcon(lead))}</div><div class="rtxt"><b>Spielt mit ${esc(lead.name)}</b><span>${roomName(lead.room)}</span></div><button class="btn" id="spLeave" style="flex:none;padding:8px 12px">Lösen</button></div>`;
+        $('#spLeave', el).onclick = () => { d.st.group = null; log('switch', 'speaker', `${d.name} (${roomName(d.room)}) aus Gruppe gelöst`); grp(); refresh(); };
+        return;
+      }
+      const others = DEV.filter(x => x.type === 'speaker' && x.id !== d.id);
+      el.innerHTML = others.map(o => {
+        const busy = o.st.group && o.st.group !== d.id, hasMembers = DEV.some(m => m.st && m.st.group === o.id);
+        const dis = d.s1 || o.s1 || busy || hasMembers;
+        const why = o.s1 || d.s1 ? 'S1 – nicht gruppierbar' : busy ? 'in anderer Gruppe' : hasMembers ? 'führt eigene Gruppe' : roomName(o.room);
+        return `<div class="row"><div class="ricon">${ic(devIcon(o))}</div><div class="rtxt"><b>${esc(o.name)}</b><span>${why}</span></div><label class="tog"><input type="checkbox" data-gm="${o.id}" ${o.st.group === d.id ? 'checked' : ''} ${dis ? 'disabled' : ''}><span></span></label></div>`;
+      }).join('') || '<div class="note">Keine weiteren Lautsprecher.</div>';
+      el.querySelectorAll('[data-gm]').forEach(i => i.onchange = () => {
+        const o = BY[i.dataset.gm];
+        o.st.group = i.checked ? d.id : null;
+        if (i.checked) syncGroup(d);
+        log('switch', 'speaker', i.checked ? `${o.name} (${roomName(o.room)}) zur Gruppe mit ${d.name} hinzugefügt` : `${o.name} (${roomName(o.room)}) aus Gruppe gelöst`);
+        refresh(); grp();
+      });
+    };
+    mount = r => {
+      r.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => {
+        const lead = d.st.group && BY[d.st.group] ? BY[d.st.group] : d;
+        if (b.dataset.sp === 'play') setDev(d.id, { playing: !d.st.playing });
+        else setDev(d.id, { idx: Math.max(0, (lead.st.idx || 0) + (b.dataset.sp === 'next' ? 1 : -1)), pos: 0 }, true);
+      });
+      bindSlider($('#spV', r), (v, fin) => { $('#spVL', r).textContent = v + ' %'; setDev(d.id, { vol: v, muted: false }, !fin); });
+      $('#spMute', r).onclick = () => setDev(d.id, { muted: !d.st.muted });
+      r.querySelectorAll('[data-ht]').forEach(i => i.onchange = () => setDev(d.id, { [i.dataset.ht]: i.checked }));
+      grp(r);
+    };
+    upd = () => {
+      const s = d.st, t = trackOf(s), dur = durOf(s);
+      $('#spT').textContent = t[0]; $('#spA').textContent = t[1];
+      $('#spSrc').textContent = (d.home ? 'Heimkino' : 'Sonos') + ' · ' + (s.playing ? 'spielt' : 'pausiert') + (s.group ? ' · in Gruppe' : '');
+      $('#spP').style.width = (s.pos / dur * 100) + '%'; $('#spPos').textContent = mmss(s.pos); $('#spDur').textContent = mmss(dur);
+      $('#spPlay').innerHTML = ic(s.playing ? 'pause' : 'play');
+      $('#spVL').textContent = s.muted ? 'stumm' : s.vol + ' %'; setSliderVal($('#spV'), s.vol);
+      $('#spMute').innerHTML = ic(s.muted ? 'mute' : 'vol'); $('#spMute').classList.toggle('on', !!s.muted);
+      $$('[data-ht]').forEach(i => i.checked = !!s[i.dataset.ht]);
+    };
+  }
   if (d.type === 'contact') {
     h += `<div class="stats"><div class="stat"><span>Status</span><b data-val="${d.id}"></b></div><div class="stat"><span>Batterie</span><b id="cb"></b></div></div>
       <div class="ctl"><div class="ctlrow"><b>Demo: geöffnet</b><label class="tog"><input type="checkbox" id="cc"><span></span></label></div></div>`;
@@ -968,7 +1157,7 @@ function openRoom(rid) {
 }
 function openWarnings() {
   const w = warnings();
-  openSheet(shead('warn', 'Hinweise', w.length + ' offen') + `<div class="card">${w.map(x => `<div class="row" data-dev="${x.d.id}"><div class="ricon">${ic(TYPE_IC[x.d.type])}</div><div class="rtxt"><b>${esc(x.text)}</b><span>Demo-Hinweis</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}</div>`);
+  openSheet(shead('warn', 'Hinweise', w.length + ' offen') + `<div class="card">${w.map(x => `<div class="row" data-dev="${x.d.id}"><div class="ricon">${ic(devIcon(x.d))}</div><div class="rtxt"><b>${esc(x.text)}</b><span>Demo-Hinweis</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}</div>`);
 }
 
 /* =====================================================================
@@ -1012,7 +1201,7 @@ function renderEnergy() {
       <div class="tile"><div class="h">${ic('bolt')}Verbrauch</div><b id="eC"></b><small>Wohnung gesamt</small></div>
       <div class="tile"><div class="h">${ic('grid2')}<span id="eGl">Netz</span></div><b id="eG"></b><small id="eGs"></small></div>
     </div>
-    <div class="card chartcard"><div class="legend"><span><i style="background:#f5b301"></i>Solar</span><span><i style="background:var(--accent)"></i>Verbrauch</span><span style="margin-left:auto">Heute</span></div><div id="chart"></div></div>
+    <div class="card chartcard"><div class="legend"><span><i style="background:var(--c-solar)"></i>Solar</span><span><i style="background:var(--accent)"></i>Verbrauch</span><span style="margin-left:auto">Heute</span></div><div id="chart"></div></div>
     <div class="sectiontitle">Steckdosen</div>
     <div class="card" id="plugList"></div>
     <div class="sub" style="text-align:center">Demo-Werte · echte Daten folgen mit Home Assistant</div>`;
@@ -1033,7 +1222,7 @@ function updateEnergy() {
 }
 function drawChart() {
   const el = $('#chart'); if (!el) return;
-  const w = el.clientWidth || 340, h = 170, pl = 34, pr = 6, pt = 8, pb = 20;
+  const w = el.clientWidth || 340, h = 170, pl = 34, pr = 16, pt = 8, pb = 20;
   const n = now(), d0 = new Date(n); d0.setHours(0, 0, 0, 0);
   const hnow = (n - d0) / 3600000;
   const solar = [], cons = [];
@@ -1047,13 +1236,13 @@ function drawChart() {
   const path = arr => arr.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('');
   const step = ymax > 2000 ? 1000 : ymax > 900 ? 500 : 200;
   let grid = '';
-  for (let v = 0; v <= ymax; v += step) grid += `<line x1="${pl}" x2="${w - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl - 5}" y="${Y(v) + 3.5}" text-anchor="end">${v >= 1000 ? v / 1000 + 'k' : v}</text>`;
+  for (let v = 0; v <= ymax; v += step) grid += `<line x1="${pl}" x2="${w - pr}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--line)"/><text x="${pl - 5}" y="${Y(v) + 3.5}" text-anchor="end">${v >= 1000 ? v / 1000 + 'k' : v}</text>`;
   for (const hh of [0, 6, 12, 18, 24]) grid += `<text x="${X(hh)}" y="${h - 5}" text-anchor="middle">${hh}:00</text>`;
   el.innerHTML = `<svg class="chart" width="${w}" height="${h}">${grid}
-    <path d="${path(solar)}L${X(hnow)} ${Y(0)}L${X(0)} ${Y(0)}Z" fill="#f5b301" fill-opacity=".22"/>
-    <path d="${path(solar)}" fill="none" stroke="#f5b301" stroke-width="2"/>
-    <path d="${path(cons)}" fill="none" stroke="var(--accent)" stroke-width="2"/>
-    <line x1="${X(hnow)}" x2="${X(hnow)}" y1="${pt}" y2="${h - pb}" stroke="var(--muted)" stroke-dasharray="3 3"/></svg>`;
+    <path d="${path(solar)}L${X(hnow)} ${Y(0)}L${X(0)} ${Y(0)}Z" style="fill:var(--c-solar);fill-opacity:.22"/>
+    <path d="${path(solar)}" style="fill:none;stroke:var(--c-solar);stroke-width:2"/>
+    <path d="${path(cons)}" style="fill:none;stroke:var(--accent);stroke-width:2"/>
+    <line x1="${X(hnow)}" x2="${X(hnow)}" y1="${pt}" y2="${h - pb}" style="stroke:var(--muted)" stroke-dasharray="3 3"/></svg>`;
 }
 
 let logFilter = 'all';
@@ -1068,6 +1257,7 @@ $('#logFilter').addEventListener('click', e => { const b = e.target.closest('but
 /* ---------------- Verwaltung ---------------- */
 const QA_ICONS = [['sunrise', 'Sonnenaufgang'], ['moon', 'Mond'], ['power', 'Aus'], ['film', 'Kino'], ['home', 'Haus'], ['star', 'Stern'], ['bulb', 'Licht'], ['blinds', 'Rollo']];
 const ACT_OPTS = {
+  speaker: [['', '— nicht ändern'], ['play', 'Abspielen'], ['pause', 'Pausieren'], ['vol:15', 'Lautstärke 15 %'], ['vol:30', 'Lautstärke 30 %'], ['vol:50', 'Lautstärke 50 %']],
   light: [['', '— nicht ändern'], ['off', 'Aus'], ['on:100', 'An 100 %'], ['on:60', 'An 60 %'], ['on:30', 'An 30 %'], ['on:10', 'An 10 %']],
   switch: [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus']],
   plug: [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus']],
@@ -1082,7 +1272,7 @@ function renderAdmin() {
   <div class="card">
     <div class="field"><label>App-Name</label><input type="text" id="aName" value="${esc(S.appName)}"></div>
     <div class="field"><label>Darstellung</label><select id="aTheme">${opt([['auto', 'Nach Sonnenstand'], ['light', 'Immer hell'], ['dark', 'Immer dunkel']], S.themeMode)}</select></div>
-    <div class="field"><label>Stil</label><select id="aStyle">${opt([['modern', 'Schlicht & modern'], ['tech', 'Technisch (folgt)'], ['cozy', 'Gemütlich (folgt)']], S.style)}</select></div>
+    <div class="field"><label>Design</label><select id="aStyle">${opt(THEME_OPTS.map(t => [t[0], t[1]]), S.style)}</select></div>
     <div class="field"><label>Uhrzeit testen</label><label class="tog"><input type="checkbox" id="aTT" ${S.testTime.on ? 'checked' : ''}><span></span></label></div>
   </div>
   <div class="sectiontitle">Standort (für den Sonnenstand)</div>
@@ -1098,7 +1288,7 @@ function renderAdmin() {
   <div class="card">${S.quick.map((q, i) => `<div class="row" data-qe="${i}"><div class="ricon">${ic(q.icon)}</div><div class="rtxt"><b>${esc(q.name)}</b><span>${Object.values(q.acts || {}).filter(Boolean).length} Geräte</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
     <div class="row" id="qNew"><div class="ricon">${ic('plus')}</div><div class="rtxt"><b>Neue Schnellaktion</b></div></div></div>
   <div class="sectiontitle">Geräte</div>
-  <div class="card">${DEV.map(d => `<div class="row" data-de="${d.id}"><div class="ricon">${ic(TYPE_IC[d.type])}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)} · ${d.brand}${d.hidden ? ' · ausgeblendet' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
+  <div class="card">${DEV.map(d => `<div class="row" data-de="${d.id}"><div class="ricon">${ic(devIcon(d))}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)} · ${d.brand}${d.hidden ? ' · ausgeblendet' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
     <div class="row" id="dNew"><div class="ricon">${ic('plus')}</div><div class="rtxt"><b>Gerät hinzufügen</b></div></div>
     <div class="row" id="dEditPlan"><div class="ricon">${ic('pencil')}</div><div class="rtxt"><b>Im Grundriss verschieben</b><span>Bearbeiten-Modus öffnen</span></div></div></div>
   <div class="sectiontitle">Grundriss</div>
@@ -1127,8 +1317,8 @@ function renderAdmin() {
 
   const save = () => { saveSettings(); renderHeader(); renderChips(); renderQuick(); };
   $('#aName').onchange = e => { S.appName = e.target.value.trim() || 'Wohnwerk'; save(); };
-  $('#aTheme').onchange = e => { S.themeMode = e.target.value; save(); updateScene(); dirty = true; };
-  $('#aStyle').onchange = e => { if (e.target.value !== 'modern') { toast('Dieser Stil folgt in einer späteren Version'); e.target.value = 'modern'; return; } S.style = e.target.value; save(); };
+  $('#aTheme').onchange = e => { S.themeMode = e.target.value; save(); applyTheme(); };
+  $('#aStyle').onchange = e => { S.style = e.target.value; save(); applyTheme(true); };
   $('#aTT').onchange = e => { S.testTime.on = e.target.checked; save(); updateScene(); refresh(); };
   $('#aOrt').onchange = e => { S.ortName = e.target.value; save(); };
   $('#aLat').onchange = e => { S.lat = +e.target.value || 0; save(); updateScene(); refresh(); };
@@ -1162,7 +1352,7 @@ function renderAdmin() {
 }
 function editQuick(i) {
   const q = S.quick[i];
-  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug'];
+  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker'];
   let h = shead(q.icon, 'Schnellaktion', 'Was soll geschaltet werden?');
   h += `<div class="card"><div class="field"><label>Name</label><input type="text" id="qName" value="${esc(q.name)}"></div>
     <div class="field"><label>Symbol</label><select id="qIcon">${opt(QA_ICONS, q.icon)}</select></div></div>`;
@@ -1181,8 +1371,8 @@ function editQuick(i) {
   });
   $('#sheet').addEventListener('transitionend', () => { if (!$('#sheet').classList.contains('on') && curTab === 'v-admin') renderAdmin(); }, { once: true });
 }
-const BRANDS = ['Philips Hue', 'Bseed', 'Refoss', 'Eightree', 'Sonoff', 'Eufy', 'Anker', 'Sonstige'];
-const NEW_TYPES = ['light', 'switch', 'cover', 'thermostat', 'plug', 'motion', 'presence', 'contact', 'camera', 'solar'];
+const BRANDS = ['Philips Hue', 'Bseed', 'Refoss', 'Eightree', 'Sonoff', 'Eufy', 'Anker', 'Sonos', 'Sonstige'];
+const NEW_TYPES = ['light', 'switch', 'cover', 'thermostat', 'plug', 'motion', 'presence', 'contact', 'camera', 'solar', 'speaker'];
 const TYPE_DEF = {
   light: { brand: 'Philips Hue', model: 'Lampe', radius: 3, st: { on: false, bri: 80, color: '#ffe0b5' } },
   switch: { brand: 'Bseed', model: 'Lichtschalter', radius: 2.6, watt: 20, st: { on: false } },
@@ -1194,6 +1384,7 @@ const TYPE_DEF = {
   contact: { brand: 'Sonstige', model: 'Kontakt', st: { open: false, bat: 100 } },
   camera: { brand: 'Eufy', model: 'Kamera', st: { online: true, last: null } },
   solar: { brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 50, out: 200, today: 0 } },
+  speaker: { brand: 'Sonos', model: 'Lautsprecher', st: { playing: false, vol: 25, muted: false, idx: 0, pos: 0, group: null } },
 };
 const WINDOWS = () => FLOOR.walls.filter(w => w.id).map(w => [w.id, (roomAt((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2 + (w.face === 'S' ? -0.4 : 0.4))?.name || '') + (w.kind === 'glassdoor' ? ' · Terrassentür' : ' · Fenster')]);
 function roomCenter(rid) {
@@ -1205,7 +1396,7 @@ function rebuild() { buildDevices(); buildOverlay(); sim.cons = consumption(); r
 function editDevice(id) {
   const d = BY[id]; if (!d) return;
   const isLight = d.type === 'light';
-  const h = shead(TYPE_IC[d.type], d.name, `${TYPE_NAME[d.type]} · ${d.brand}`) + `
+  const h = shead(devIcon(d), d.name, `${TYPE_NAME[d.type]} · ${d.brand}`) + `
     <div class="card">
       <div class="field"><label>Name</label><input type="text" id="dName" value="${esc(d.name)}"></div>
       <div class="field"><label>Raum</label><select id="dRoom">${opt(FLOOR.rooms.map(r => [r.id, r.name]), d.room)}</select></div>

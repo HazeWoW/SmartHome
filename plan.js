@@ -9,7 +9,7 @@
 const DEFAULTS = {
   appName: 'Wohnwerk',
   ortName: 'Berlin', lat: 52.52, lon: 13.405,
-  style: 'modern',              // 'modern' (weitere Stile folgen)
+  style: 'modern',              // 'modern' | 'steam' (Steampunk) | 'cyber' (Cyberpunk)
   themeMode: 'auto',            // 'auto' | 'light' | 'dark'
   status: ['solar', 'akku', 'verbrauch', 'innen', 'warnung'],
   quick: [
@@ -21,9 +21,10 @@ const DEFAULTS = {
       l_wz: 'on:40', l_steh: 'on:60', l_ess: 'on:50', l_diele: 'on:30', s_terrasse: 'on' } },
     { id: 'q_aus', name: 'Alles aus', icon: 'power', acts: {
       l_wz: 'off', l_steh: 'off', l_ess: 'off', l_sz: 'off', l_nacht: 'off', l_kind: 'off', l_diele: 'off',
-      s_bad: 'off', s_kueche: 'off', s_terrasse: 'off', p_tv: 'off', p_kaffee: 'off', p_desk: 'off' } },
+      s_bad: 'off', s_kueche: 'off', s_terrasse: 'off', p_tv: 'off', p_kaffee: 'off', p_desk: 'off',
+      sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause' } },
     { id: 'q_kino', name: 'Kino', icon: 'film', acts: {
-      c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on' } },
+      c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play' } },
   ],
 };
 /* ========================== ENDE HIER ANPASSEN ========================== */
@@ -157,5 +158,10 @@ const DEVICES = [
   { id: 'm_bad',   type: 'motion', name: 'Bewegungsmelder', room: 'bad',   x: 0.6,  y: 4.6,  brand: 'Philips Hue', model: 'Motion Sensor', st: { motion: false, last: null, temp: 22.6, lux: 12, bat: 18 } },
   { id: 'pr_hwr',  type: 'presence', name: 'Präsenzmelder', room: 'hwr', x: 9.1,  y: 1.7,  brand: 'Sonoff', model: 'SNZB-06P', st: { occ: false, since: null } },
   { id: 'k_diele', type: 'camera', name: 'Kamera Eingang', room: 'diele', x: 2.9, y: 3.05, brand: 'Eufy', model: 'Indoor Cam', st: { online: true, last: null } },
+  { id: 'sp_bad',  type: 'speaker', name: 'Sonos One', room: 'bad',     x: 1.75, y: 7.45, brand: 'Sonos', model: 'One (mit Alexa)', st: { playing: false, vol: 22, muted: false, idx: 0, pos: 0, group: null } },
+  { id: 'sp_kind', type: 'speaker', name: 'Play:5',    room: 'kind',    x: 7.1,  y: 1.85, brand: 'Sonos', model: 'Play:5 (1. Generation)', s1: true, st: { playing: false, vol: 30, muted: false, idx: 5, pos: 0, group: null } },
+  { id: 'sp_sz',   type: 'speaker', name: 'Play:5',    room: 'schlafen', x: 9.98, y: 0.6, brand: 'Sonos', model: 'Play:5 (2. Generation)', st: { playing: false, vol: 18, muted: false, idx: 3, pos: 0, group: null } },
+  { id: 'sp_wz',   type: 'speaker', name: 'Heimkino',  room: 'wohnen',  x: 8.7,  y: 4.72, brand: 'Sonos', model: 'Soundbar + Sub + 2× Play:1', icon: 'soundbar', home: true,
+    st: { playing: false, vol: 35, muted: false, idx: 8, pos: 0, group: null, sub: true, surround: true, night: false, speech: false } },
   { id: 'sol',     type: 'solar', name: 'Solarbank',   room: 'terrasse', x: 11.05, y: 8.45, brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 46, out: 200, today: 0 } },
 ];
