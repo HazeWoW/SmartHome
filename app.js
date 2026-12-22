@@ -1,6 +1,6 @@
 /* Wohnwerk v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1888,37 +1888,50 @@ function wxHours(j, n) {
 
 /* ---------- Fahrplan (BVG/VBB transport.rest) ---------- */
 const TR_API = 'https://v6.bvg.transport.rest';
+const TR_SRC = [['BVG', 'https://v6.bvg.transport.rest'], ['VBB', 'https://v6.vbb.transport.rest']];
 const DEP = {}, JRN = {};
 const PROD_COL = { subway: '#115d91', suburban: '#008d4f', tram: '#be1414', bus: '#a5027d', regional: '#e30613', express: '#e30613', ferry: '#0080ba' };
 const PRODS = [['subway', 'U-Bahn'], ['suburban', 'S-Bahn'], ['tram', 'Tram'], ['bus', 'Bus'], ['regional', 'Regionalzug'], ['express', 'Fernverkehr'], ['ferry', 'Fähre']];
 const prodQ = t => PRODS.filter(([k]) => t.excl && t.excl[k]).map(([k]) => `&${k}=false`).join('');
 const listN = t => t.listCount || 5;
+// Haltestellen-IDs gibt es in Kurz- (900100003) und Langform (900000100003) – je nach Dienst
+const toggleId = id => /^900\d{6}$/.test(id) ? '900000' + id.slice(3) : /^900000\d{6}$/.test(id) ? '900' + id.slice(6) : id;
+async function trFetch(pathFn) {
+  let last = { net: true };
+  for (const [src, base] of TR_SRC) {
+    for (const conv of [x => x, toggleId]) {
+      try {
+        const r = await fetch(base + pathFn(conv));
+        if (r.ok) return { j: await r.json(), src };
+        last = { code: r.status };
+        if (r.status >= 500 || r.status === 429) break; // Dienst gestört → nächster Dienst
+      } catch (e) { last = { net: true }; break; }
+    }
+  }
+  throw last;
+}
+const trErr = e => e.code === 429 ? 'Zu viele Abfragen – gleich wieder' : e.code ? `Fahrplan-Dienst antwortet nicht (Fehler ${e.code})` : 'Fahrplan-Dienst nicht erreichbar';
+function trLoad(c, pathFn, map, every) {
+  if (c.busy || Date.now() < (c.next || 0)) return;
+  c.busy = true;
+  trFetch(pathFn)
+    .then(({ j, src }) => { c.list = map(j); c.err = null; c.t = Date.now(); c.fails = 0; c.next = c.t + every; c.src = src; })
+    .catch(e => { c.err = trErr(e); c.fails = (c.fails || 0) + 1; c.next = Date.now() + Math.min(300000, 15000 * 2 ** c.fails); })
+    .finally(() => { c.busy = false; refresh(); });
+}
 function departures(t) {
   const key = t.stop.id + prodQ(t);
   const c = DEP[key] || (DEP[key] = { list: null, t: 0, err: null, busy: false });
-  if (!c.busy && Date.now() - c.t > 30000) {
-    c.busy = true;
-    fetch(`${TR_API}/stops/${encodeURIComponent(t.stop.id)}/departures?duration=90&results=${Math.max(15, listN(t) * 3)}${prodQ(t)}`)
-      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(j => { c.list = Array.isArray(j) ? j : (j.departures || []); c.err = null; c.t = Date.now(); })
-      .catch(() => { c.err = 'Fahrplan nicht erreichbar'; c.t = Date.now() - 15000; })
-      .finally(() => { c.busy = false; refresh(); });
-  }
+  trLoad(c, cv => `/stops/${encodeURIComponent(cv(t.stop.id))}/departures?duration=90&results=${Math.max(15, listN(t) * 3)}${prodQ(t)}`, j => Array.isArray(j) ? j : (j.departures || []), 30000);
   return c;
 }
 function journeys(t) {
   const key = t.stop.id + '>' + t.to.id + prodQ(t) + '#' + listN(t);
   const c = JRN[key] || (JRN[key] = { list: null, t: 0, err: null, busy: false });
-  if (!c.busy && Date.now() - c.t > 60000) {
-    c.busy = true;
-    fetch(`${TR_API}/journeys?from=${encodeURIComponent(t.stop.id)}&to=${encodeURIComponent(t.to.id)}&results=${listN(t)}&stopovers=false&remarks=false&language=de${prodQ(t)}`)
-      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(j => { c.list = j.journeys || []; c.err = null; c.t = Date.now(); })
-      .catch(() => { c.err = 'Verbindungen nicht erreichbar'; c.t = Date.now() - 30000; })
-      .finally(() => { c.busy = false; refresh(); });
-  }
+  trLoad(c, cv => `/journeys?from=${encodeURIComponent(cv(t.stop.id))}&to=${encodeURIComponent(cv(t.to.id))}&results=${listN(t)}&stopovers=false&remarks=false&language=de${prodQ(t)}`, j => j.journeys || [], 60000);
   return c;
 }
+const staleLine = c => c.err && c.list ? `<div class="kt-stale">${ic('warn')} veraltet · Stand ${hhmm(new Date(c.t))} · ${esc(c.err)}</div>` : '';
 function depFiltered(t, list) {
   const lines = (t.lines || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   const dir = (t.dir || '').trim().toLowerCase();
@@ -2003,11 +2016,11 @@ function tileBody(t) {
     if (route) {
       const c = journeys(t), js = (c.list || []).filter(j => jrnInfo(j).min >= -1).slice(0, n);
       return { html: `<div class="kt-h">${ic('transit')}<span>${esc(title)}</span></div>
-        <div class="deps">${c.list ? (js.length ? js.map(j => jrnRow(j, t.walk)).join('') : '<div class="kt-x">Keine Verbindungen</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>` };
+        <div class="deps">${c.list ? (js.length ? js.map(j => jrnRow(j, t.walk)).join('') : '<div class="kt-x">Keine Verbindungen</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>${staleLine(c)}` };
     }
     const c = departures(t), deps = depFiltered(t, c.list).slice(0, n);
     return { html: `<div class="kt-h">${ic('transit')}<span>${esc(title)}</span></div>
-      <div class="deps">${c.list ? (deps.length ? deps.map(d => depRow(d, t.walk)).join('') : '<div class="kt-x">Keine Abfahrten</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>` };
+      <div class="deps">${c.list ? (deps.length ? deps.map(d => depRow(d, t.walk)).join('') : '<div class="kt-x">Keine Abfahrten</div>') : `<div class="kt-x">${c.err ? esc(c.err) : 'Lädt …'}</div>`}</div>${staleLine(c)}` };
   }
   if (t.type === 'calendar') {
     const n = now(), occ = nextOcc(wide ? 3 : 1, 30);
@@ -2054,7 +2067,7 @@ function updateTiles(force) {
     const p = TP()[+el.dataset.p], t = p && p.tiles.find(x => x.id === el.dataset.tile); if (!t) continue;
     const b = tileBody(t), inn = el.firstElementChild;
     if (force || inn._h !== b.html) { inn.innerHTML = b.html; inn._h = b.html; }
-    el.classList.toggle('on', !!b.on); el.classList.toggle('warn', !!b.warn); el.classList.toggle('quick', !!b.quick);
+    el.classList.toggle('on', !!b.on); el.classList.toggle('warn', !!b.warn); el.classList.toggle('isquick', !!b.quick);
   }
 }
 function tileTap(t) {
@@ -2070,43 +2083,61 @@ const findTile = id => { for (const p of TP()) { const t = p.tiles.find(x => x.i
 
 /* Gesten: Tippen, im Bearbeiten-Modus ziehen zum Umsortieren */
 (function tileGestures() {
-  const root = $('#tPages'); let D = null;
+  const root = $('#tPages'); let D = null, raf = 0;
+  const clearMarks = () => $$('#tPages .ins-b, #tPages .ins-a').forEach(x => x.classList.remove('ins-b', 'ins-a'));
+  function target(x, y) { // nächstgelegene Kachel + davor/danach
+    const tiles = [...D.page.querySelectorAll('.kt[data-tile]')].filter(el => el !== D.el);
+    if (!tiles.length) return null;
+    let best = null, bd = 1e9;
+    for (const el of tiles) {
+      const r = el.getBoundingClientRect(), cx = clamp(x, r.left, r.right), cy = clamp(y, r.top, r.bottom), d = Math.hypot(x - cx, y - cy);
+      if (d < bd) { bd = d; best = { el, r }; }
+    }
+    const r = best.r, before = y < r.top + r.height * 0.25 || (y < r.bottom - r.height * 0.25 && x < r.left + r.width / 2);
+    return { el: best.el, before };
+  }
+  function mark() {
+    clearMarks(); if (!D.tg) return;
+    D.tg.el.classList.add(D.tg.before ? 'ins-b' : 'ins-a');
+  }
+  function follow() {
+    if (!D || !D.moved) return;
+    const pr = D.page.getBoundingClientRect(), edge = 80;
+    let v = 0;
+    if (D.cy < pr.top + edge) v = -Math.ceil((pr.top + edge - D.cy) / 6);
+    else if (D.cy > pr.bottom - edge) v = Math.ceil((D.cy - (pr.bottom - edge)) / 6);
+    if (v) D.page.scrollTop += v;
+    D.el.style.transform = `translate(${D.cx - D.x}px,${D.cy - D.y + (D.page.scrollTop - D.st0)}px) scale(1.04)`;
+    D.tg = target(D.cx, D.cy); mark();
+    raf = requestAnimationFrame(follow);
+  }
   root.addEventListener('pointerdown', e => {
-    const del = e.target.closest('[data-del]'), sz = e.target.closest('[data-size]'), add = e.target.closest('[data-add]');
-    if (del || sz || add) return;
+    if (e.target.closest('[data-del],[data-size],[data-add]')) return;
     const el = e.target.closest('.kt[data-tile]'); if (!el) return;
-    D = { el, id: el.dataset.tile, x: e.clientX, y: e.clientY, moved: false, pid: e.pointerId, over: null };
+    D = { el, id: el.dataset.tile, x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, moved: false, pid: e.pointerId, page: el.closest('.tpage'), st0: 0, tg: null };
   });
   root.addEventListener('pointermove', e => {
     if (!D || e.pointerId !== D.pid) return;
-    const dx = e.clientX - D.x, dy = e.clientY - D.y;
-    if (!D.moved && Math.hypot(dx, dy) > 8) { D.moved = true; if (tEdit) { try { root.setPointerCapture(e.pointerId); } catch (_) {} D.el.classList.add('drag'); } }
-    if (!D.moved || !tEdit) return;
-    D.el.style.transform = `translate(${dx}px,${dy}px) scale(1.04)`;
-    D.el.style.pointerEvents = 'none';
-    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.kt[data-tile]');
-    D.el.style.pointerEvents = '';
-    if (D.over && D.over !== over) D.over.classList.remove('over');
-    D.over = over && over !== D.el ? over : null; if (D.over) D.over.classList.add('over');
+    D.cx = e.clientX; D.cy = e.clientY;
+    if (!D.moved && Math.hypot(D.cx - D.x, D.cy - D.y) > 8) {
+      D.moved = true;
+      if (tEdit) { try { root.setPointerCapture(e.pointerId); } catch (_) {} D.el.classList.add('drag'); D.st0 = D.page.scrollTop; cancelAnimationFrame(raf); raf = requestAnimationFrame(follow); }
+    }
   });
   const end = e => {
     if (!D || e.pointerId !== D.pid) return;
-    const d = D; D = null;
+    const d = D; D = null; cancelAnimationFrame(raf);
     if (!d.moved) { const [, t] = findTile(d.id); if (t) tileTap(t); return; }
     if (!tEdit) return;
-    d.el.classList.remove('drag'); d.el.style.transform = '';
-    if (d.over) {
-      d.over.classList.remove('over');
-      const [p, t] = findTile(d.id), [p2, t2] = findTile(d.over.dataset.tile);
-      if (p && p2) {
-        const from = p.tiles.indexOf(t); p.tiles.splice(from, 1);
-        let to = p2.tiles.indexOf(t2); if (p === p2 && from <= to) to++;
-        p2.tiles.splice(to, 0, t); saveSettings(); renderTiles();
-      }
+    d.el.classList.remove('drag'); d.el.style.transform = ''; clearMarks();
+    const tg = d.tg || target(d.cx, d.cy);
+    if (tg) {
+      const [p, t] = findTile(d.id), [, t2] = findTile(tg.el.dataset.tile);
+      if (p && t2) { p.tiles.splice(p.tiles.indexOf(t), 1); let to = p.tiles.indexOf(t2); if (!tg.before) to++; p.tiles.splice(to, 0, t); saveSettings(); renderTiles(); }
     }
   };
   root.addEventListener('pointerup', end);
-  root.addEventListener('pointercancel', () => { if (D) { D.el.classList.remove('drag'); D.el.style.transform = ''; D.over?.classList.remove('over'); } D = null; });
+  root.addEventListener('pointercancel', () => { cancelAnimationFrame(raf); if (D) { D.el.classList.remove('drag'); D.el.style.transform = ''; clearMarks(); } D = null; });
   root.addEventListener('click', e => {
     const del = e.target.closest('[data-del]'), sz = e.target.closest('[data-size]'), add = e.target.closest('[data-add]');
     if (del) { const [p, t] = findTile(del.dataset.del); if (p && confirm(`Kachel „${tileName(t)}“ löschen?`)) { p.tiles.splice(p.tiles.indexOf(t), 1); saveSettings(); renderTiles(); } }
@@ -2139,14 +2170,13 @@ function stopSearch(r, inp, box, onPick) {
     if (qv.length < 3) { el.innerHTML = ''; return; }
     timer = setTimeout(() => {
       el.innerHTML = '<div class="note">Suche …</div>';
-      fetch(`${TR_API}/locations?query=${encodeURIComponent(qv)}&results=8&stops=true&addresses=false&poi=false`)
-        .then(x => { if (!x.ok) throw 0; return x.json(); })
-        .then(list => {
+      trFetch(() => `/locations?query=${encodeURIComponent(qv)}&results=8&stops=true&addresses=false&poi=false`)
+        .then(({ j: list }) => {
           const st = list.filter(s => s.type === 'stop' || s.type === 'station');
           el.innerHTML = st.length ? st.map(s => `<div class="row" data-stop="${esc(s.id)}" data-name="${esc(s.name)}"><div class="ricon">${ic('transit')}</div><div class="rtxt"><b>${esc(s.name)}</b></div><span class="chev">${ic('chev')}</span></div>`).join('') : '<div class="note">Nichts gefunden</div>';
           el.querySelectorAll('[data-stop]').forEach(row => row.onclick = () => onPick({ id: row.dataset.stop, name: row.dataset.name }));
         })
-        .catch(() => { el.innerHTML = '<div class="note">Fahrplan-Dienst nicht erreichbar. Später erneut versuchen.</div>'; });
+        .catch(e => { el.innerHTML = `<div class="note">${esc(trErr(e))}. Später erneut versuchen.</div>`; });
     }, 450);
   };
 }
@@ -2250,7 +2280,7 @@ function openTransit(t) {
       c = departures(t);
       html = c.list ? (depFiltered(t, c.list).slice(0, listN(t)).map(d => depRow(d, t.walk)).join('') || '<div class="sub">Keine Abfahrten in den nächsten 90 Minuten.</div>') : `<div class="sub">${c.err ? esc(c.err) : 'Lädt …'}</div>`;
     }
-    const full = `<div class="deps big">${html}</div><div class="sub" style="text-align:center;margin-top:10px">${c.t ? 'Stand ' + hhmm(new Date(c.t)) + ' · ' : ''}aktualisiert ${route ? 'jede Minute' : 'alle 30 s'} · BVG/VBB${route ? ' · Verbindung antippen für Details' : ''}</div>`;
+    const full = `${c.err && c.list ? `<div class="kt-stale big">${ic('warn')} ${esc(c.err)} – angezeigt wird der Stand von ${hhmm(new Date(c.t))}</div>` : ''}<div class="deps big">${html}</div><div class="sub" style="text-align:center;margin-top:10px">${c.t ? 'Stand ' + hhmm(new Date(c.t)) + ' · ' : ''}aktualisiert ${route ? 'jede Minute' : 'alle 30 s'} · Quelle ${c.src || 'BVG'}${route ? ' · Verbindung antippen für Details' : ''}</div>`;
     if (el._h !== full) {
       el.innerHTML = full; el._h = full;
       el.querySelectorAll('.jr[data-j]').forEach(row => row.onclick = () => { const i = +row.dataset.j; open.has(i) ? open.delete(i) : open.add(i); el._h = ''; draw(); });
