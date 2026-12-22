@@ -802,3 +802,13 @@ input[type=range].ctr::-webkit-slider-thumb{background:#fff!important;box-shadow
 @keyframes fxk{0%,100%{filter:brightness(1)}40%{filter:brightness(.82)}70%{filter:brightness(1.08)}}
 @keyframes fxf{0%,100%{filter:brightness(1) hue-rotate(0)}30%{filter:brightness(.7) hue-rotate(-10deg)}60%{filter:brightness(1.15)}}
 @keyframes fxs{0%,100%{filter:brightness(1)}20%{filter:brightness(1.6)}24%{filter:brightness(.9)}60%{filter:brightness(1.4)}63%{filter:brightness(1)}}
+
+/* v0.7.1 – Müllabfuhr-Editor */
+.segs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.seg{border:0;font:inherit;font-weight:600;font-size:14px;padding:9px 13px;border-radius:999px;background:var(--surface);color:var(--text);box-shadow:0 0 0 1px var(--line) inset}
+.seg.on{background:var(--accent);color:#fff;box-shadow:none}
+.th-steam .seg.on{background:var(--copper)}
+.th-cyber .seg{border-radius:0}
+.th-cyber .seg.on{background:#fcee0a;color:#000}
+.wdot.big{width:16px;height:16px;margin:0}
+.kt-x.wwarn{color:var(--warn);font-weight:600}

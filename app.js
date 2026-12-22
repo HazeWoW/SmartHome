@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.7';
+const VERSION = '0.7.1';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -2668,18 +2668,46 @@ function sunTimes(day) {
 const WTYPES = [['rest', 'Restmüll', '#5f646b'], ['gelb', 'Gelbe Tonne', '#f2c200'], ['pappe', 'Pappe', '#2f6fd6'], ['bio', 'Bio', '#8a5a2b']];
 const wName = k => (WTYPES.find(w => w[0] === k) || [, k])[1];
 const wCol = k => (WTYPES.find(w => w[0] === k) || [, , '#888'])[2];
+const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'], WDL = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+const NTH = [['1', '1.'], ['2', '2.'], ['3', '3.'], ['4', '4.'], ['-1', 'letzten']];
+const wMode = r => r.mode || (r.every > 0 ? 'w' : r.start ? 'once' : '');
+function nthWd(y, m, n, wd) { // n-ter Wochentag im Monat, n = -1 → letzter
+  if (n > 0) { const f = new Date(y, m, 1), d = 1 + (wd - f.getDay() + 7) % 7 + (n - 1) * 7; const r = new Date(y, m, d); return r.getMonth() === m ? r : null; }
+  const l = new Date(y, m + 1, 0); return new Date(y, m, l.getDate() - (l.getDay() - wd + 7) % 7);
+}
+function ruleDates(r, from, to) { // Termine einer Regel im Zeitraum [from, to)
+  const out = [], mode = wMode(r);
+  if (mode === 'w' && r.start && r.every > 0) {
+    const s = pymd(r.start), step = r.every * 7;
+    const diff = Math.round((from - s) / 86400000); let n = Math.max(0, Math.ceil(diff / step));
+    for (let d = new Date(s.getFullYear(), s.getMonth(), s.getDate() + n * step); d < to; n++, d = new Date(s.getFullYear(), s.getMonth(), s.getDate() + n * step)) out.push(d);
+  } else if (mode === 'm' && r.wd != null && r.nth) {
+    const s = r.start ? pymd(r.start) : from;
+    for (let i = 0; new Date(from.getFullYear(), from.getMonth() + i, 1) < to; i++) { const b = new Date(from.getFullYear(), from.getMonth() + i, 1), d = nthWd(b.getFullYear(), b.getMonth(), +r.nth, +r.wd); if (d && d >= from && d < to && d >= s) out.push(d); }
+  } else if (mode === 'once' && r.start) { const d = pymd(r.start); if (d >= from && d < to) out.push(d); }
+  const mv = r.moves || [], gone = new Set(mv.map(x => x.from));
+  for (const x of r.extra || []) { const d = pymd(x); if (d >= from && d < to) out.push(d); }
+  const res = out.filter(d => !gone.has(ymd(d)));
+  for (const x of mv.map(m => m.to).filter(Boolean)) { const d = pymd(x); if (d >= from && d < to) res.push(d); }
+  return res;
+}
 function wastePickups(days = 70) {
-  const W = S.waste, map = {}, t0 = new Date(), today = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate());
+  const W = S.waste, map = {}, t0 = new Date(), today = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate()), to = new Date(today.getFullYear(), today.getMonth(), today.getDate() + days);
   const add = (d, k) => { const key = ymd(d); (map[key] = map[key] || new Set()).add(k); };
-  for (const r of W.rules || []) {
-    if (!r.every || !r.start) continue;
-    const s = pymd(r.start), step = r.every * 7 * 86400000;
-    let n = Math.max(0, Math.ceil((today - s) / step));
-    for (let d = new Date(s.getTime() + n * step); d - today < days * 86400000; n++, d = new Date(s.getTime() + n * step)) add(new Date(d.getFullYear(), d.getMonth(), d.getDate() + (d.getHours() > 12 ? 1 : 0)), r.type);
-  }
-  for (const e of W.ics || []) { const d = pymd(e.date); if (d >= today && d - today < days * 86400000) add(d, e.type); }
+  for (const r of W.rules || []) for (const d of ruleDates(r, today, to)) add(d, r.type);
+  for (const e of W.ics || []) { const d = pymd(e.date); if (d >= today && d < to) add(d, e.type); }
   return Object.keys(map).sort().map(k => ({ date: pymd(k), types: [...map[k]] }));
 }
+const fmtD = (s, long) => pymd(s).toLocaleDateString('de-DE', long ? { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' } : { weekday: 'short', day: '2-digit', month: '2-digit' });
+function ruleText(r) {
+  if (!r) return 'nicht eingetragen';
+  const m = wMode(r), ex = (r.extra || []).length + (r.moves || []).length;
+  const base = m === 'w' ? (r.every === 1 ? 'jede Woche' : `alle ${r.every} Wochen`) + (r.start ? ' · ' + WDL[pymd(r.start).getDay()] : '')
+    : m === 'm' ? `monatlich · ${NTH.find(n => n[0] === String(r.nth))?.[1] || ''} ${WDL[r.wd] || ''}`
+    : m === 'once' ? 'nur einzelne Termine' : (r.extra || []).length ? 'nur einzelne Termine' : 'nicht eingetragen';
+  return base + (ex ? ` · ${ex} Sondertermin${ex > 1 ? 'e' : ''}` : '');
+}
+const wasteNoRhythm = () => (S.waste.rules || []).some(r => r.start && !r.every && !r.mode);
 function dayWord(d) {
   const t0 = new Date(), td = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate()), diff = Math.round((d - td) / 86400000);
   return diff === 0 ? 'Heute' : diff === 1 ? 'Morgen' : d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' });
@@ -2757,10 +2785,10 @@ function tileBody2(t, wide) {
   }
   if (t.type === 'waste') {
     const ps = wastePickups(), head = `<div class="kt-h">${ic('trash')}<span>${esc(tileName(t))}</span></div>`;
-    if (!ps.length) return { html: head + `<div class="kt-x">Keine Termine – in Verwaltung → Müllabfuhr eintragen</div>` };
+    if (!ps.length) return { html: head + `<div class="kt-x">${wasteNoRhythm() ? 'Rhythmus fehlt – in Verwaltung → Müllabfuhr die Tonne antippen' : 'Keine Termine – in Verwaltung → Müllabfuhr eintragen'}</div>` };
     const p = ps[0], soon = Math.round((p.date - new Date(new Date().toDateString())) / 86400000) <= 1;
     return { warn: soon, html: head + `<div class="kt-v">${dayWord(p.date)}<small>${wDots(p.types)} ${esc(p.types.map(wName).join(' + '))}</small></div>
-      ${wide ? `<div class="kt-x wn">${ps.slice(1, 4).map(x => `${dayWord(x.date)} ${wDots(x.types)}`).join(' &nbsp; ')}</div>` : ''}` };
+      ${wide ? `<div class="kt-x wn">${ps.slice(1, 4).map(x => `${dayWord(x.date)} ${wDots(x.types)}`).join(' &nbsp; ')}</div>` : ''}${wasteNoRhythm() ? '<div class="kt-x wwarn">Rhythmus fehlt bei einer Tonne</div>' : ''}` };
   }
   if (t.type === 'cam') {
     const d = BY[t.dev] || DEV.find(x => x.type === 'camera');
@@ -2857,6 +2885,52 @@ function openPeople() {
   openSheet(shead('users', 'Wer ist zu Hause', '') + '<div id="peBody"></div>', () => draw());
 }
 
+function openWasteRule(k) {
+  const W = S.waste; W.rules = W.rules || [];
+  const old = W.rules.find(x => x.type === k);
+  const r = JSON.parse(JSON.stringify(old || { type: k }));
+  r.mode = wMode(r) || 'w'; r.extra = r.extra || [];
+  if (r.mode === 'once' && r.start) { if (!r.extra.includes(r.start)) r.extra.push(r.start); r.start = ''; } if (!r.every) r.every = 2; r.extra = r.extra || []; r.moves = r.moves || [];
+  if (r.wd == null) r.wd = r.start ? pymd(r.start).getDay() : 2; if (!r.nth) r.nth = 1;
+  const MODES = [['w1', 'jede Woche'], ['w2', 'alle 2 Wo.'], ['w3', 'alle 3 Wo.'], ['w4', 'alle 4 Wo.'], ['m', 'monatlich'], ['once', 'nur Einzeltermine']];
+  const cur = () => r.mode === 'w' ? 'w' + r.every : r.mode;
+  const draw = () => {
+    const el = $('#wrBody'); if (!el) return;
+    const t0 = new Date(new Date().toDateString()), prev = ruleDates(r, t0, new Date(t0.getTime() + 400 * 86400000)).sort((a, b) => a - b).slice(0, 5);
+    el.innerHTML = `<div class="sectiontitle">Rhythmus</div><div class="segs">${MODES.map(([m, n]) => `<button class="seg ${cur() === m ? 'on' : ''}" data-m="${m}">${n}</button>`).join('')}</div>
+      <div class="card">${r.mode === 'm' ? `<div class="field"><label>Jeden</label><select id="wrNth">${opt(NTH, String(r.nth))}</select><select id="wrWd">${opt(WDL.map((n, i) => [String(i), n]), String(r.wd))}</select></div>
+        <div class="field"><label>Ab (optional)</label><input type="date" id="wrStart" value="${r.start || ''}"></div>`
+        : r.mode === 'w' ? `<div class="field"><label>Datum einer Abholung</label><input type="date" id="wrStart" value="${r.start || ''}"></div>
+        <div class="note" style="border:0">Von diesem Tag an wird ${r.every === 1 ? 'jede Woche' : `alle ${r.every} Wochen`} weitergezählt – egal ob das Datum in der Vergangenheit oder Zukunft liegt.</div>`
+        : `<div class="note" style="border:0">Nur die Termine unten unter „Sondertermine“ zählen.</div>`}</div>
+      <div class="sectiontitle">Sondertermine & Verschiebungen</div><div class="card">
+        ${r.extra.map((d, i) => `<div class="row"><div class="rtxt"><b>${esc(fmtD(d, 1))}</b><span>zusätzlicher Termin</span></div><button class="btn danger" data-xe="${i}" style="flex:none;padding:6px 10px">${ic('trash')}</button></div>`).join('')}
+        ${r.moves.map((m, i) => `<div class="row"><div class="rtxt"><b>${esc(fmtD(m.from))} → ${m.to ? esc(fmtD(m.to)) : 'entfällt'}</b><span>verschoben</span></div><button class="btn danger" data-xm="${i}" style="flex:none;padding:6px 10px">${ic('trash')}</button></div>`).join('')}
+        <div class="field"><label>Termin hinzufügen</label><input type="date" id="wrAdd"></div>
+        ${r.mode !== 'once' ? `<div class="field"><label>Verschieben</label><select id="wrMvF"><option value="">Termin wählen</option>${prev.map(d => `<option value="${ymd(d)}">${esc(fmtD(ymd(d)))}</option>`).join('')}</select></div>
+        <div class="field"><label>auf</label><input type="date" id="wrMvT"><button class="btn" id="wrMv" style="flex:none;padding:8px 12px">OK</button></div>
+        <div class="note" style="border:0">Leeres Zieldatum = Termin entfällt (z. B. Feiertag).</div>` : ''}</div>
+      <div class="sectiontitle">Vorschau</div><div class="card">${prev.map(d => `<div class="row"><div class="rtxt"><b>${dayWord(d)}</b><span>${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span></div></div>`).join('') || `<div class="note" style="border:0">${r.mode === 'w' && !r.start ? 'Bitte ein Datum einer Abholung eintragen.' : 'Noch keine Termine.'}</div>`}</div>
+      <div class="btnrow" style="margin-top:12px">${old ? '<button class="btn danger" id="wrDel">Entfernen</button>' : ''}<button class="btn primary" id="wrSave">Speichern</button></div>`;
+    el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const m = b.dataset.m; if (m[0] === 'w') { r.mode = 'w'; r.every = +m.slice(1); } else r.mode = m; draw(); });
+    const on = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(i.value); draw(); }; };
+    on('wrStart', v => { r.start = v; if (v && r.mode === 'w') r.wd = pymd(v).getDay(); });
+    on('wrNth', v => r.nth = +v); on('wrWd', v => r.wd = +v);
+    on('wrAdd', v => { if (v && !r.extra.includes(v)) r.extra.push(v); r.extra.sort(); });
+    $('#wrMv', el) && ($('#wrMv', el).onclick = () => { const f = $('#wrMvF', el).value; if (!f) return toast('Erst einen Termin wählen'); r.moves = r.moves.filter(x => x.from !== f); r.moves.push({ from: f, to: $('#wrMvT', el).value || '' }); draw(); });
+    el.querySelectorAll('[data-xe]').forEach(b => b.onclick = () => { r.extra.splice(+b.dataset.xe, 1); draw(); });
+    el.querySelectorAll('[data-xm]').forEach(b => b.onclick = () => { r.moves.splice(+b.dataset.xm, 1); draw(); });
+    $('#wrSave', el).onclick = () => {
+      if (r.mode === 'w' && !r.start && !r.extra.length) return toast('Bitte ein Datum einer Abholung eintragen');
+      const keep = { type: k, mode: r.mode, every: r.mode === 'w' ? r.every : 0, start: r.start || '', extra: r.extra, moves: r.moves };
+      if (r.mode === 'm') { keep.nth = r.nth; keep.wd = r.wd; }
+      W.rules = W.rules.filter(x => x.type !== k); W.rules.push(keep); saveSettings(); closeSheet(); refresh(); renderAdmin(); toast(`${wName(k)} gespeichert`);
+    };
+    $('#wrDel', el) && ($('#wrDel', el).onclick = () => { W.rules = W.rules.filter(x => x.type !== k); saveSettings(); closeSheet(); refresh(); renderAdmin(); });
+  };
+  openSheet(shead('trash', wName(k), 'Abholung einstellen') + '<div id="wrBody"></div>', () => draw());
+}
+
 /* ---------- Verwaltung: Raumklima, Müll, Personen ---------- */
 function adminExtra() {
   const C = S.climate, W = S.waste, P = S.people || [];
@@ -2870,8 +2944,9 @@ function adminExtra() {
     <div class="note">Stoßlüften: unter 5 °C außen 5 Min., bis 15 °C 10 Min., darüber 18 Min.</div></div>
   <div class="sectiontitle">Batterien</div><div class="card"><div class="field"><label>Warnung unter (%)</label>${num('bWarn', S.batWarn || 20)}</div></div>
   <div class="sectiontitle" id="admWaste">Müllabfuhr</div><div class="card">
-    ${WTYPES.map(([k, n, col]) => { const r = (W.rules || []).find(x => x.type === k) || {}; return `<div class="field"><label><i class="wdot" style="background:${col}"></i> ${n}</label><select data-we="${k}">${opt([['0', 'aus'], ['1', 'jede Woche'], ['2', 'alle 2 Wo.'], ['3', 'alle 3 Wo.'], ['4', 'alle 4 Wo.']], String(r.every || 0))}</select><input type="date" data-ws="${k}" value="${r.start || ''}"></div>`; }).join('')}
-    <div class="note">Rhythmus: Datum einer Abholung eintragen, von da an wird weitergezählt.</div>
+    ${WTYPES.map(([k, n, col]) => { const r = (W.rules || []).find(x => x.type === k), nx = r ? ruleDates(r, new Date(new Date().toDateString()), new Date(Date.now() + 400 * 86400000))[0] : null;
+      return `<div class="row" data-wr="${k}"><div class="ricon"><i class="wdot big" style="background:${col}"></i></div><div class="rtxt"><b>${n}</b><span>${esc(ruleText(r))}${nx ? ' · nächste ' + esc(fmtD(ymd(nx))) : ''}</span></div><span class="chev">${ic('chev')}</span></div>`; }).join('')}
+    <div class="note">Tonne antippen, um Rhythmus, Startdatum und Sondertermine einzustellen. Termine aus dem BSR-Kalender werden zusätzlich angezeigt.</div>
     <div class="field"><label>Erinnerung am Vortag um</label><input type="time" id="wRem" value="${W.remind || '18:00'}"></div>
     <div class="row" id="wImp"><div class="ricon">${ic('upload')}</div><div class="rtxt"><b>BSR-Kalender importieren (.ics)</b><span>${(W.ics || []).length} importierte Termine</span></div></div>
     <input type="file" id="wImpFile" accept=".ics,text/calendar" class="hidden">
@@ -2886,8 +2961,7 @@ function bindAdminExtra(el, save) {
   n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v);
   for (const r of climateRooms()) for (const k of [0, 1]) n(`ckt_${r.id}_${k}`, v => { C.temps[r.id] = C.temps[r.id] || [20, 22]; C.temps[r.id][k] = v; });
   const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
-  el.querySelectorAll('[data-we]').forEach(s => s.onchange = () => { rule(s.dataset.we).every = +s.value; saveSettings(); refresh(); });
-  el.querySelectorAll('[data-ws]').forEach(s => s.onchange = () => { rule(s.dataset.ws).start = s.value; saveSettings(); refresh(); });
+  el.querySelectorAll('[data-wr]').forEach(r => r.onclick = () => openWasteRule(r.dataset.wr));
   $('#wRem', el).onchange = e => { W.remind = e.target.value || '18:00'; saveSettings(); };
   $('#wImp', el).onclick = () => $('#wImpFile', el).click();
   $('#wImpFile', el).onchange = e => {
