@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.10';
+const VERSION = '0.10.1';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -541,7 +541,7 @@ const WX_CODE = { 51: ['drizzle', .25], 53: ['drizzle', .45], 55: ['drizzle', .6
   85: ['snow', .45], 86: ['snow', .8], 95: ['storm', .75], 96: ['hail', .8], 99: ['hail', 1], 45: ['fog', .6], 48: ['fog', .75] };
 function wxNow() {
   const T0 = S.wxTest;
-  if (T0 && T0.on) { const k = T0.kind || 'rain', i = +T0.int || 0.5; return { kind: k, int: i, wind: +T0.wind || 0, dir: 270, cloud: ['clear'].includes(k) ? 0.05 : k === 'clouds' ? i : Math.max(0.6, i), fogI: k === 'fog' ? i : 0, snowDepth: k === 'snow' ? i * 0.12 : 0, test: true }; }
+  if (T0 && T0.on) { const k = T0.kind || 'rain', i = +T0.int || 0.5; return { kind: k, int: i, wind: +T0.wind || 0, dir: 270, cloud: ['clear'].includes(k) ? 0.05 : k === 'clouds' ? i : Math.max(0.6, i), fogI: k === 'fog' ? i : 0, snowDepth: k === 'snow' ? i * 0.12 : 0, vis: k === 'fog' ? Math.round((1 - i) * 1500 / 50) * 50 + 50 : null, mm: i * 8, cm: i * 3, test: true }; }
   const c = WX.data?.current; if (!c) return { kind: 'clear', int: 0, wind: 0, dir: 0, cloud: 0, fogI: 0, snowDepth: 0 };
   let [kind, int] = WX_CODE[c.weather_code] || (c.weather_code >= 2 ? ['clouds', (c.cloud_cover ?? 60) / 100] : ['clear', 0]);
   const mm = (c.rain || 0) + (c.showers || 0), cm = c.snowfall || 0;
@@ -549,7 +549,8 @@ function wxNow() {
   if (kind === 'snow') int = Math.max(int, clamp(cm / 2, 0, 1));
   let fogI = kind === 'fog' ? int : 0;
   if (c.visibility != null && c.visibility < 4000) fogI = Math.max(fogI, clamp(1 - c.visibility / 4000, 0, 1) * 0.9);
-  return { kind, int, wind: c.wind_speed_10m || 0, gust: c.wind_gusts_10m || 0, dir: c.wind_direction_10m || 0, cloud: (c.cloud_cover ?? 0) / 100, fogI, snowDepth: c.snow_depth || 0 };
+  if (kind === 'clear' && fogI > 0.3) kind = 'fog';
+  return { kind, int, wind: c.wind_speed_10m || 0, gust: c.wind_gusts_10m || 0, dir: c.wind_direction_10m || 0, cloud: (c.cloud_cover ?? 0) / 100, fogI, snowDepth: c.snow_depth || 0, vis: c.visibility ?? null, mm, cm };
 }
 const WXP = { t: 0, p: [], splash: [], fog: [], clouds: [], bolt: null, flash: 0, next: 0, kind: '' };
 function windScreen(w) { // Windrichtung → Bildschirm-Schräge
@@ -564,6 +565,27 @@ function indoorClip() { // Niederschlag nur draußen und auf der Terrasse
   ctx.clip('evenodd');
 }
 const isTerrace = (x, y) => { const [wx, wy] = toWorld(x, y); return !!roomAt(wx, wy)?.outdoor; };
+const WX_IC = { clouds: 'cloud', drizzle: 'rain', rain: 'rain', freeze: 'rain', snow: 'snow', graupel: 'snow', hail: 'storm', fog: 'fog', storm: 'storm' };
+const fmtN = (v, d = 1) => (+v).toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: 0 });
+function wxText(w) {
+  const n = (WX_KINDS.find(x => x[0] === w.kind) || [, w.kind])[1];
+  let t = n;
+  if (w.kind === 'fog') t = w.vis != null ? `Nebel · Sicht ${w.vis >= 1000 ? fmtN(w.vis / 1000) + ' km' : Math.round(w.vis / 10) * 10 + ' m'}` : 'Nebel';
+  else if (['rain', 'drizzle', 'freeze', 'storm'].includes(w.kind)) t = `${n} · ${fmtN(w.mm || 0)} mm/h`;
+  else if (w.kind === 'snow') t = `Schnee · ${fmtN(w.cm || 0)} cm/h`;
+  else if (w.kind === 'clouds') t = `Bewölkt · ${Math.round(w.cloud * 100)} %`;
+  if (w.wind >= 25) t += ` · Wind ${Math.round(w.wind)} km/h`;
+  return (w.test ? 'Test: ' : '') + t;
+}
+function wxChip(w) {
+  let el = $('#wxChip');
+  if (!el) { el = document.createElement('button'); el.id = 'wxChip'; el.className = 'wxchip'; wrap.appendChild(el); el.onclick = () => openWeather(); }
+  const show = w && w.kind !== 'clear' && !PV.room && S.wxShow !== false && curTab === 'v-plan';
+  el.classList.toggle('hidden', !show); if (!show) return;
+  const h = ic(WX_IC[w.kind] || 'cloud') + `<span>${esc(wxText(w))}</span>`;
+  if (el._h !== h) { el.innerHTML = h; el._h = h; }
+  el.classList.toggle('test', !!w.test);
+}
 function drawWeather(tn) {
   const w = wxNow(), dt = Math.min(0.05, (tn - (WXP.t || tn)) / 1000); WXP.t = tn;
   const wind = windScreen(w), cyber = S.style === 'cyber', night = 1 - SCENE.day;
@@ -629,17 +651,16 @@ function drawWeather(tn) {
     }
     ctx.restore();
   }
-  // Nebel
+  // Nebel: Schwaden, die sichtbar über den Boden ziehen – draußen dichter, über der Wohnung lichter
   if (w.fogI > 0.05) {
-    anim = true; const F = w.fogI, fc = cyber ? [60, 70, 95] : night > 0.5 ? [70, 80, 100] : [225, 230, 236];
-    ctx.save(); ctx.fillStyle = rgb(fc, 0.12 + 0.35 * F); ctx.fillRect(0, 0, W, H);
-    while (WXP.fog.length < 7) WXP.fog.push({ x: Math.random() * W, y: Math.random() * H, r: (0.3 + Math.random() * 0.4) * W, s: 6 + Math.random() * 10 });
-    for (const f of WXP.fog) {
-      f.x += f.s * dt * (1 + w.wind / 20); if (f.x - f.r > W) f.x = -f.r;
-      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r); g.addColorStop(0, rgb(fc, 0.25 * F)); g.addColorStop(1, rgb(fc, 0));
-      ctx.fillStyle = g; ctx.fillRect(f.x - f.r, f.y - f.r, f.r * 2, f.r * 2);
-    }
-    ctx.restore();
+    anim = true; const F = w.fogI, fc = cyber ? [70, 80, 110] : night > 0.5 ? [85, 95, 115] : [232, 236, 242];
+    const want = Math.round(5 + 11 * F);
+    while (WXP.fog.length < want) WXP.fog.push({ x: Math.random() * W * 1.6 - W * 0.3, y: Math.random() * H, rx: (0.35 + Math.random() * 0.55) * W, ry: 18 + Math.random() * 46, s: 8 + Math.random() * 18, a: 0.55 + Math.random() * 0.45 });
+    WXP.fog.length = want;
+    for (const f of WXP.fog) { f.x += f.s * dt * (1 + w.wind / 25); if (f.x - f.rx > W) { f.x = -f.rx; f.y = Math.random() * H; } }
+    const band = mul => { for (const f of WXP.fog) { ctx.save(); ctx.translate(f.x, f.y); ctx.scale(f.rx / f.ry, 1); const g = ctx.createRadialGradient(0, 0, 0, 0, 0, f.ry); const a = (0.16 + 0.34 * F) * f.a * mul; g.addColorStop(0, rgb(fc, a)); g.addColorStop(0.6, rgb(fc, a * 0.5)); g.addColorStop(1, rgb(fc, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, f.ry, 0, Math.PI * 2); ctx.fill(); ctx.restore(); } };
+    ctx.save(); indoorClip(); ctx.fillStyle = rgb(fc, 0.08 + 0.22 * F); ctx.fillRect(0, 0, W, H); band(1); ctx.restore();
+    ctx.save(); ctx.beginPath(); for (const rm of FLOOR.rooms) if (!rm.outdoor) for (const q of rm.rects) { const p = rectPath(q, 0); ctx.moveTo(...p[0]); for (let n = 1; n < 4; n++) ctx.lineTo(...p[n]); ctx.closePath(); } ctx.clip(); band(0.35); ctx.restore();
   }
   // Gewitter: Blitze
   if (k === 'storm' || k === 'hail') {
@@ -659,7 +680,7 @@ function drawWeather(tn) {
       ctx.restore();
     }
   }
-  if (w.test) { ctx.save(); ctx.font = '700 11px ' + getComputedStyle(document.body).fontFamily; ctx.fillStyle = 'rgba(255,140,30,.95)'; ctx.textAlign = 'left'; ctx.fillText('WETTER-TEST: ' + (WX_KINDS.find(x => x[0] === w.kind) || [, w.kind])[1] + ' ' + Math.round(w.int * 100) + ' %', 14, 62); ctx.restore(); }
+  wxChip(w);
   return anim;
 }
 // Boden: Schneedecke / Eisglanz / Nässe auf der Terrasse
@@ -937,7 +958,7 @@ function render() {
     ctx.fillStyle = SCENE.day > 0.5 && S.style === 'modern' ? 'rgba(235,240,246,.58)' : 'rgba(6,8,14,.42)'; ctx.fill('evenodd'); ctx.restore();
   }
   if (drawTopFx(tnow, L)) anim = true;
-  if (!PV.room && S.wxShow !== false && drawWeather(tnow)) anim = true; else if (PV.room || S.wxShow === false) WXP.t = 0;
+  if (!PV.room && S.wxShow !== false && drawWeather(tnow)) anim = true; else if (PV.room || S.wxShow === false) { WXP.t = 0; wxChip(null); }
   placeOverlay();
   ANIM = anim;
 }
