@@ -30,6 +30,7 @@ const DEFAULTS = {
   climate: { ok: 60, warn: 60, urgent: 70, dry: 35,
     temps: { wohnen: [22, 24], schlafen: [16, 19], bad: [22, 24], kind: [20, 22], kueche: [20, 22], diele: [19, 22], hwr: [16, 22] } },
   batWarn: 20,                  // Batterie-Warnung unter … %
+  roomZoom: 100,                // Grundriss: Zoom beim Raum antippen in % (100 = Raum füllt die Fläche)
   planIdle: 30,                 // Grundriss: nach … Sekunden ohne Bedienung zurück zur Gesamtansicht (0 = nie)
   plugHigh: 300,                // Grundriss: Steckdose zeigt „viel Verbrauch“ ab … Watt
   // Müllabfuhr: Rhythmus je Tonne (every = Wochen, start = Datum einer Abholung), Erinnerung am Vortag
@@ -141,7 +142,7 @@ const PLAN = {
       [5.85, 5.85, 7.1, 6.65, 0.75, '#a9845e'],
       [5.95, 5.4, 6.35, 5.78, 0.45, '#8c6b4a'], [6.6, 5.4, 7.0, 5.78, 0.45, '#8c6b4a'],
       [5.95, 6.72, 6.35, 7.1, 0.45, '#8c6b4a'], [6.6, 6.72, 7.0, 7.1, 0.45, '#8c6b4a'],
-      [7.1, 4.18, 9.6, 4.55, 0.5, '#d8d2c8'], [7.75, 4.2, 8.85, 4.3, 0.95, '#22262d'],
+      [7.1, 4.18, 9.6, 4.55, 0.5, '#d8d2c8'], // Fernseher selbst: Gerät tv_wz
       [9.0, 5.8, 10.15, 6.45, 0.4, '#b8956d'],
       [8.6, 7.05, 10.65, 7.72, 0.72, '#8e9aa8'], [10.7, 5.25, 11.62, 7.72, 0.72, '#8e9aa8'],
       [7.8, 5.65, 8.55, 6.45, 0.7, '#a7b1bd'],
@@ -196,7 +197,7 @@ const DEVICES = [
   { id: 'sp_sl',   type: 'satellite', name: 'Surround links', room: 'wohnen', x: 6.3,  y: 7.4,  brand: 'Sonos', model: 'Play:1', parent: 'sp_wz', role: 'sl', st: {} },
   { id: 'sp_sr',   type: 'satellite', name: 'Surround rechts', room: 'wohnen', x: 9.4, y: 7.4,  brand: 'Sonos', model: 'Play:1', parent: 'sp_wz', role: 'sr', st: {} },
   // Fernseher mit Fire TV Stick
-  { id: 'tv_wz',   type: 'tv', name: 'Fernseher',      room: 'wohnen',   x: 8.0,  y: 4.4,  brand: 'Amazon', model: 'Fire TV Stick', st: { on: false, app: '' } },
-  { id: 'tv_sz',   type: 'tv', name: 'Fernseher',      room: 'schlafen', x: 12.4, y: 2.4,  brand: 'Amazon', model: 'Fire TV Stick', st: { on: false, app: '' } },
+  { id: 'tv_wz',   type: 'tv', name: 'Fernseher',      room: 'wohnen',   x: 8.3,  y: 4.27, brand: 'Amazon', model: 'Fire TV Stick', tvSize: 65, mount: 'sb', st: { on: false, app: '' } },
+  { id: 'tv_sz',   type: 'tv', name: 'Fernseher',      room: 'schlafen', x: 9.95, y: 1.95, brand: 'Amazon', model: 'Fire TV Stick', tvSize: 45, mount: 'hsb', st: { on: false, app: '' } },
   { id: 'sol',     type: 'solar', name: 'Solarbank',   room: 'terrasse', x: 11.05, y: 8.45, brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 46, out: 200, today: 0 } },
 ];

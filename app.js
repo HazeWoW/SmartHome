@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.10.1';
+const VERSION = '0.10.2';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -140,6 +140,7 @@ function buildDevices() {
     if (o.kwh != null) dev.kwh = o.kwh;
     if (o.parent) dev.parent = o.parent;
     if (o.role) dev.role = o.role;
+    for (const k of ['tvSize', 'mount', 'face']) if (o[k] != null) dev[k] = o[k];
     if (prev[d.id]) dev.st = prev[d.id].st;
     return dev;
   });
@@ -949,8 +950,13 @@ function render() {
     }
     items.push({ b, o, d: (r[0] + r[2]) / 2 + (r[1] + r[3]) / 2 + (o?.z1 ?? b.z1) * 0.002 + (b.rollo ? 0.001 : 0) });
   }
+  for (const d of DEV) if (d.type === 'tv' && !d.hidden) {
+    const g = tvGeom(d), dk = bx => { const r = rotRect(...bx.r); return (r[0] + r[2]) / 2 + (r[1] + r[3]) / 2; };
+    if (g.sb) items.push({ b: g.sb, o: null, d: dk(g.sb) });
+    items.push({ b: g.tv, o: null, d: dk(g.tv) + 0.004, tv: d });
+  }
   items.sort((a, b) => a.d - b.d);
-  for (const it of items) drawBox(it.b, L, it.o);
+  for (const it of items) { drawBox(it.b, L, it.o); if (it.tv) tvScreen(it.tv, it.b, L); }
 
   if (PV.room && !editMode && ROOMS[PV.room]) { // andere Räume abdunkeln
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H);
@@ -993,7 +999,7 @@ function placeOverlay() {
     const el = d._el; if (!el) continue;
     el.classList.toggle('hidden', d.hidden);
     el.classList.toggle('gone', !badgeVis(d));
-    const z = d.type === 'light' || d.type === 'switch' ? 0.9 : 0.45;
+    const z = badgeZ(d);
     const [x, y] = proj(d.x, d.y, z);
     el.style.transform = `translate(${x}px,${y}px) translate(-50%,-${bs / 2}px)`;
     el.style.setProperty('--bs', bs + 'px');
@@ -1052,10 +1058,12 @@ function fitTarget() {
 function roomTarget(rid) {
   const rm = ROOMS[rid]; let bx1 = 1e9, by1 = 1e9, bx2 = -1e9, by2 = -1e9;
   for (const q of rm.rects) { bx1 = Math.min(bx1, q[0]); by1 = Math.min(by1, q[1]); bx2 = Math.max(bx2, q[2]); by2 = Math.max(by2, q[3]); }
-  const [x1, y1, x2, y2] = projBox(bx1 - 0.5, by1 - 0.5, bx2 + 0.5, by2 + 0.5);
-  const top = 58, bot = 150, side = 62;
-  const s = clamp(Math.min((W - side * 2) / (x2 - x1), (H - top - bot) / (y2 - y1)), 10, 60);
-  return { scale: s, ox: W / 2 - ((x1 + x2) / 2) * s, oy: top + (H - top - bot) / 2 - ((y1 + y2) / 2) * s };
+  const [x1, y1, x2, y2] = projBox(bx1 - 0.15, by1 - 0.15, bx2 + 0.15, by2 + 0.15);
+  const bar = $('#roomBar'), bh = bar && !bar.classList.contains('hidden') && bar.offsetHeight ? bar.offsetHeight + 16 : 140;
+  const top = 52, bot = bh, left = 10, right = 58, aw = W - left - right, ah = H - top - bot;
+  const z = clamp((+S.roomZoom || 100) / 100, 1, 2);
+  const s = clamp(Math.min(aw / (x2 - x1), ah / (y2 - y1)) * z, 10, 220);
+  return { scale: s, ox: left + aw / 2 - ((x1 + x2) / 2) * s, oy: top + ah / 2 - ((y1 + y2) / 2) * s };
 }
 function fitView() {
   if (!W) return;
@@ -1072,7 +1080,7 @@ function loop(t) {
 }
 
 /* Gesten */
-const badgeZ = d => d.type === 'light' || d.type === 'switch' ? 0.9 : 0.45;
+const badgeZ = d => d.type === 'light' || d.type === 'switch' ? 0.9 : d.type === 'tv' ? tvGeom(d).tv.z2 + 0.28 : 0.45;
 const ptrs = new Map(); let G = null;
 wrap.addEventListener('pointerdown', e => {
   PV.last = Date.now();
@@ -1241,7 +1249,7 @@ function stepViewAnim(t) {
 function zoomRoom(rid) {
   if (!ROOMS[rid]) return;
   PV.room = rid; PV.last = Date.now(); resetGestures();
-  animateView(roomTarget(rid)); roomBar(); refresh();
+  roomBar(); animateView(roomTarget(rid)); refresh();
 }
 function overview(anim = true) {
   PV.room = null; PV.show = false; PV.last = Date.now();
@@ -1302,6 +1310,55 @@ setInterval(() => { // nach … Sekunden ohne Bedienung zurück zur Gesamtansich
   if (Date.now() - PV.last > lim * 1000) overview();
 }, 1000);
 document.addEventListener('visibilitychange', () => { if (document.hidden && (PV.room || PV.show) && !editMode) overview(false); });
+
+/* ---------- Fernseher als 3D-Objekt ---------- */
+const TV_SIZES = [43, 45, 50, 55, 65, 75];
+const TV_K = 0.55; // Höhen im Schnittmodell gestaucht (Wände sind 1,1 hoch)
+const APP_COL = { 'Netflix': [229, 9, 20], 'YouTube': [255, 40, 60], 'Prime Video': [0, 168, 225], 'Disney+': [30, 70, 210], 'ARD Mediathek': [30, 95, 180], 'ZDFmediathek': [250, 125, 25], 'Joyn': [230, 0, 126], 'Spotify': [29, 185, 84] };
+function tvFace(d) {
+  if (d.face) return d.face;
+  const rm = roomAt(d.x, d.y) || ROOMS[d.room]; if (!rm) return 'S';
+  const q = rm.rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a);
+  const dx = (q[0] + q[2]) / 2 - d.x, dy = (q[1] + q[3]) / 2 - d.y;
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'E' : 'W') : (dy > 0 ? 'S' : 'N');
+}
+function tvGeom(d) {
+  const inch = d.tvSize || 55, w = inch * 0.0254 * 0.872, h = inch * 0.0254 * 0.49 * TV_K, dep = 0.07;
+  const base = d.mount === 'hsb' ? 0.75 : d.mount === 'wall' ? 0.62 : 0.5, f = tvFace(d), ns = f === 'N' || f === 'S';
+  const zone = zoneAt(d.x, d.y), r = ns ? [d.x - w / 2, d.y - dep / 2, d.x + w / 2, d.y + dep / 2] : [d.x - dep / 2, d.y - w / 2, d.x + dep / 2, d.y + w / 2];
+  const tv = { r, z1: base + (d.mount === 'wall' ? 0 : 0.03), z2: base + (d.mount === 'wall' ? 0 : 0.03) + h, col: [26, 28, 33], zone };
+  let sb = null;
+  const under = FLOOR.furniture.some(q => d.x >= q[0] - 0.05 && d.x <= q[2] + 0.05 && d.y >= q[1] - 0.05 && d.y <= q[3] + 0.05 && q[4] >= 0.3);
+  if (d.mount !== 'wall' && !under) {
+    const sw = w + 0.3, sd = 0.42, n = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[f], cx = d.x + n[0] * (sd / 2 - 0.06), cy = d.y + n[1] * (sd / 2 - 0.06);
+    sb = { r: ns ? [cx - sw / 2, cy - sd / 2, cx + sw / 2, cy + sd / 2] : [cx - sd / 2, cy - sw / 2, cx + sd / 2, cy + sw / 2], z1: 0, z2: base, col: hex('#cfc6b8'), zone, furn: true };
+  }
+  return { tv, sb, f };
+}
+function tvScreen(d, b, L) {
+  const [X1, Y1, X2, Y2] = rotRect(...b.r), f = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[tvFace(d)];
+  let nx = f[0], ny = f[1]; for (let i = 0; i < view.rot; i++) { const t = nx; nx = -ny; ny = t; }
+  const fr = 0.025, z1 = b.z1 + fr, z2 = b.z2 - fr;
+  let pts = null;
+  if (nx > 0.5) pts = [projR(X2, Y1 + fr, z1), projR(X2, Y2 - fr, z1), projR(X2, Y2 - fr, z2), projR(X2, Y1 + fr, z2)];
+  else if (ny > 0.5) pts = [projR(X1 + fr, Y2, z1), projR(X2 - fr, Y2, z1), projR(X2 - fr, Y2, z2), projR(X1 + fr, Y2, z2)];
+  if (!pts) return; // Bildschirm zeigt von uns weg
+  ctx.save();
+  if (d.st.on) {
+    const t = performance.now() / 1000, base = APP_COL[d.st.app] || [90, 130, 255], k = 0.78 + 0.22 * fxNoise(t * 3.1, d.x * 3);
+    const c2 = mixC(base, [255, 255, 255], 0.25 + 0.2 * (0.5 + 0.5 * fxNoise(t * 1.7, d.y)));
+    const g = ctx.createLinearGradient(pts[0][0], pts[0][1], pts[2][0], pts[2][1]);
+    g.addColorStop(0, rgb(base.map(v => v * k))); g.addColorStop(1, rgb(c2.map(v => v * k)));
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (const q of pts) ctx.lineTo(...q); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
+    ctx.globalCompositeOperation = 'lighter'; ctx.shadowColor = rgb(base, 0.9); ctx.shadowBlur = clamp(view.scale * 0.5, 6, 30); ctx.fillStyle = rgb(base, 0.25); ctx.fill();
+  } else {
+    const night = 1 - SCENE.day, c = mixC([34, 38, 46], [14, 16, 20], night);
+    const g = ctx.createLinearGradient(pts[0][0], pts[0][1], pts[2][0], pts[2][1]);
+    g.addColorStop(0, rgb(c)); g.addColorStop(0.55, rgb(mixC(c, [120, 130, 150], 0.18))); g.addColorStop(1, rgb(c));
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (const q of pts) ctx.lineTo(...q); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
+  }
+  ctx.restore();
+}
 
 /* ---------- Grundriss: Zustände ohne Buttons ---------- */
 const WARN_C = { t: 0, list: [] };
@@ -1389,6 +1446,7 @@ function drawTopFx(tn, L) {
   let anim = false; const sc = view.scale, t = tn / 1000;
   for (const d of DEV) {
     if (d.hidden) continue;
+    if (PV.room && !editMode && devRoom(d) !== PV.room) continue;
     const vis = badgeVis(d);
     if ((d.type === 'light' || d.type === 'switch') && d.st.on && !vis) {
       const l = fxLight(d), p = proj(d.x, d.y, 0.9), r = clamp(sc * 0.42, 8, 26);
@@ -1423,7 +1481,7 @@ function drawTopFx(tn, L) {
     }
     if (d.type === 'tv' && d.st.on) {
       anim = true;
-      if (!vis) { const p = proj(d.x, d.y, 0.75); pill(p[0], p[1], '▶ ' + (d.st.app || 'TV'), 'rgba(80,120,255,.9)', '#fff'); }
+      if (!vis) { const g = tvGeom(d), p = proj(d.x, d.y, g.tv.z2 + 0.18); pill(p[0], p[1], '▶ ' + (d.st.app || 'TV'), rgb(APP_COL[d.st.app] || [80, 120, 255], 0.92), '#fff'); }
       continue;
     }
     if (d.type === 'plug' && (d.run || RUN[d.id])) {
@@ -2075,7 +2133,7 @@ const TYPE_DEF = {
   solar: { brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 50, out: 200, today: 0 } },
   speaker: { brand: 'Sonos', model: 'Lautsprecher', st: { playing: false, vol: 25, muted: false, idx: 0, pos: 0, group: null } },
   satellite: { brand: 'Sonos', model: 'Surround', role: 'sl', st: {} },
-  tv: { brand: 'Amazon', model: 'Fire TV Stick', st: { on: false, app: '' } },
+  tv: { brand: 'Amazon', model: 'Fire TV Stick', tvSize: 55, mount: 'sb', st: { on: false, app: '' } },
   meter: { brand: 'Shelly', model: 'PM Mini Gen4', kwh: 1, st: { w: 0, today: 0 } },
 };
 const WINDOWS = () => FLOOR.walls.filter(w => w.id).map(w => [w.id, (roomAt((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2 + (w.face === 'S' ? -0.4 : 0.4))?.name || '') + (w.kind === 'glassdoor' ? ' · Terrassentür' : ' · Fenster')]);
@@ -2095,6 +2153,9 @@ function editDevice(id) {
       ${posRoom(d) && posRoom(d).id !== d.room ? `<div class="field roomhint"><label>Liegt im Grundriss in <b>${esc(posRoom(d).name)}</b></label><button class="btn primary" id="dHintYes" data-r="${posRoom(d).id}" style="flex:none;padding:8px 12px">Übernehmen</button></div>` : ''}
       <div class="field"><label>Marke</label><select id="dBrand">${opt(BRANDS.map(b => [b, b]), BRANDS.includes(d.brand) ? d.brand : 'Sonstige')}</select></div>
       ${isLight ? `<div class="field"><label>Farbig (sonst nur Weißtöne)</label><label class="tog"><input type="checkbox" id="dColor" ${d.color ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${d.type === 'tv' ? `<div class="field"><label>Größe</label><select id="dTvS">${opt(TV_SIZES.map(z => [String(z), z + ' Zoll']), String(d.tvSize || 55))}</select></div>
+        <div class="field"><label>Aufstellung</label><select id="dTvM">${opt([['sb', 'Sideboard'], ['hsb', 'Hohes Sideboard'], ['wall', 'An der Wand']], d.mount || 'sb')}</select></div>
+        <div class="field"><label>Bildschirm zeigt nach</label><select id="dTvF">${opt([['', 'Automatisch (Raummitte)'], ['N', 'Norden (oben)'], ['E', 'Osten (rechts)'], ['S', 'Süden (unten)'], ['W', 'Westen (links)']], d.face || '')}</select></div>` : ''}
       ${d.type === 'meter' ? `<div class="field"><label>Demo: Ø kWh pro Tag</label><input type="number" step="0.1" id="dKwh" value="${d.kwh ?? 1}" style="max-width:70px"></div>` : ''}
       ${d.type === 'satellite' ? `<div class="field"><label>Rolle</label><select id="dRole">${opt(Object.entries(ROLE), d.role)}</select></div><div class="field"><label>Gehört zu</label><select id="dPar">${opt(DEV.filter(x => x.home).map(x => [x.id, x.name + ' · ' + roomName(x.room)]), d.parent)}</select></div>` : ''}
       ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
@@ -2108,6 +2169,7 @@ function editDevice(id) {
     const hr = $('#dHintYes', r); if (hr) hr.onclick = () => { assignRoom(BY[id], hr.dataset.r); editDevice(id); };
     $('#dBrand', r).onchange = e => { o().brand = e.target.value; saveSettings(); rebuild(); };
     const c = $('#dColor', r); if (c) c.onchange = e => { o().color = e.target.checked; saveSettings(); rebuild(); };
+    for (const [id2, k, num] of [['dTvS', 'tvSize', 1], ['dTvM', 'mount'], ['dTvF', 'face']]) { const x = $('#' + id2, r); if (x) x.onchange = e => { o()[k] = num ? +e.target.value : e.target.value; saveSettings(); rebuild(); }; }
     const kw = $('#dKwh', r); if (kw) kw.onchange = e => { o().kwh = Math.max(0, +e.target.value || 0); saveSettings(); rebuild(); };
     const dr = $('#dRole', r); if (dr) dr.onchange = e => { o().role = e.target.value; saveSettings(); rebuild(); };
     const dp = $('#dPar', r); if (dp) dp.onchange = e => { o().parent = e.target.value; saveSettings(); rebuild(); };
@@ -3745,6 +3807,7 @@ function adminExtra() {
     <div class="note">Stoßlüften: unter 5 °C außen 5 Min., bis 15 °C 10 Min., darüber 18 Min.</div></div>
   <div class="sectiontitle">Batterien</div><div class="card"><div class="field"><label>Warnung unter (%)</label>${num('bWarn', S.batWarn || 20)}</div></div>
   <div class="sectiontitle">Grundriss</div><div class="card">
+    <div class="field"><label>Zoom beim Raum antippen <b id="rzL">${S.roomZoom ?? 100} %</b></label><input type="range" id="rzI" min="100" max="200" step="5" value="${S.roomZoom ?? 100}" style="max-width:150px;--p:${((S.roomZoom ?? 100) - 100)}%"></div>
     <div class="field"><label>Zurück zur Gesamtansicht nach (Sek.)</label>${num('pIdle', S.planIdle ?? 30)}</div>
     <div class="field"><label>Steckdose „viel Verbrauch“ ab (W)</label>${num('pHigh', S.plugHigh ?? 300, 70)}</div>
     <div class="note">0 Sekunden = nie automatisch zurück.</div></div>
@@ -3788,7 +3851,8 @@ function adminExtra() {
 function bindAdminExtra(el, save) {
   const C = S.climate, W = S.waste;
   const n = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(+i.value); saveSettings(); refresh(); }; };
-  n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v); n('pIdle', v => S.planIdle = Math.max(0, v)); n('pHigh', v => S.plugHigh = Math.max(1, v));
+  n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v); n('pIdle', v => S.planIdle = Math.max(0, v));
+  const rz = $('#rzI', el); if (rz) { rz.oninput = () => { rz.style.setProperty('--p', (rz.value - 100) + '%'); $('#rzL', el).textContent = rz.value + ' %'; }; rz.onchange = () => { S.roomZoom = +rz.value; saveSettings(); }; } n('pHigh', v => S.plugHigh = Math.max(1, v));
   for (const r of climateRooms()) for (const k of [0, 1]) n(`ckt_${r.id}_${k}`, v => { C.temps[r.id] = C.temps[r.id] || [20, 22]; C.temps[r.id][k] = v; });
   const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
   el.querySelectorAll('[data-wr]').forEach(r => r.onclick = () => openWasteRule(r.dataset.wr));
