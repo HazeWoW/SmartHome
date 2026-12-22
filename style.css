@@ -884,3 +884,27 @@ input[type=range].ctr::-webkit-slider-thumb{background:#fff!important;box-shadow
 .kt.t.kt-waste .tl{gap:3px}
 .kt-light.on .tlr b,.kt-light.on .tlr span{color:#5a3e0c}.kt-light.on .tlr.on span{font-weight:800}
 .th-cyber .kt-light.on .tlr b,.th-cyber .kt-light.on .tlr span{color:var(--accent)}
+
+/* v0.9 – Stromkosten */
+.pwrow{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;margin-top:auto}
+.pwrow .kt-v{margin-top:0}.pwrow .kt-v.r{text-align:right;font-size:24px}
+.pwbars{display:flex;align-items:flex-end;gap:2px;height:28px;margin-top:6px}
+.pwbars i{flex:1;background:color-mix(in srgb,var(--c-cons) 55%,transparent);border-radius:2px 2px 0 0;min-height:2px}
+.pwbars i.now{background:var(--c-cons)}
+.pwnav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
+.pwnav b{font-size:14.5px;text-align:center;flex:1}
+.pwnav button{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+.pwnav button:disabled{opacity:.3}
+.pwnav svg.ic{width:18px;height:18px}
+.pwchart{padding:12px 10px 8px}
+.pwc{display:flex;align-items:stretch;gap:2px;height:150px}
+.pwcol{flex:1;display:flex;flex-direction:column;align-items:center;min-width:0}
+.pwst{flex:1;width:100%;display:flex;flex-direction:column-reverse;justify-content:flex-start}
+.pwst i{display:block;width:100%}
+.pwst i.g{background:var(--c-cons);border-radius:3px 3px 0 0}
+.pwst i.s{background:var(--c-solar)}
+.pwcol.empty .pwst{background:color-mix(in srgb,var(--muted) 8%,transparent);border-radius:3px}
+.pwcol span{font-size:10px;color:var(--muted);height:13px;margin-top:3px;white-space:nowrap}
+.pwchart .legend{margin-top:8px}
+.pwcmp.up{color:var(--warn)}.pwcmp.down{color:var(--ok)}
+.th-cyber .pwnav button{border-radius:0}

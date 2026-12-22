@@ -34,6 +34,7 @@ const DEFAULTS = {
   plugHigh: 300,                // Grundriss: Steckdose zeigt „viel Verbrauch“ ab … Watt
   // Müllabfuhr: Rhythmus je Tonne (every = Wochen, start = Datum einer Abholung), Erinnerung am Vortag
   waste: { remind: '18:00', rules: [], ics: [] },
+  power: { price: 35, base: 12, abschlag: 60, start: '01-01', changes: [] }, // Strom: ct/kWh, €/Monat Grundpreis, €/Monat Abschlag, Beginn Abrechnungsjahr (MM-TT)
   people: [],                   // Wer ist zu Hause – Personen werden in der App angelegt
   // Kachel-Seiten (Tab „Kacheln“). Typen: light, speaker, plug, cover, heat, sensor, energy, weather, transit, quick, clock, calendar,
   // run, climate, status, air, list, sun, waste, cam, people

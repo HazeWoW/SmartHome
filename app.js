@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.8';
+const VERSION = '0.9';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -44,6 +44,7 @@ const IC = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   chevL: '<path d="M15 6l-6 6 6 6"/>',
+  euro: '<path d="M17.5 6.5A6.5 6.5 0 1 0 17.5 17.5"/><path d="M4 10.5h9M4 13.5h9"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7c1.9 0 3.5-.6 4.9-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -109,6 +110,7 @@ function loadSettings() {
     if (!['modern', 'steam', 'cyber'].includes(S.style)) S.style = 'modern';
     S.migr = 3;
   }
+  S.power = Object.assign({ price: 35, base: 12, abschlag: 60, start: '01-01', changes: [] }, s.power || {});
   S.migr = Math.max(S.migr || 0, 4);
 }
 function saveSettings() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
@@ -2179,8 +2181,8 @@ const CAT = {
 const TILE_TYPES = [
   ['light', 'Licht'], ['speaker', 'Lautsprecher'], ['plug', 'Steckdosen'], ['cover', 'Rollos'], ['heat', 'Heizung'], ['sensor', 'Sensoren'],
   ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum'], ['calendar', 'Kalender'],
-  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause']];
-const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', cam: 'camera', people: 'users' };
+  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['power', 'Stromkosten'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause']];
+const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', power: 'euro', cam: 'camera', people: 'users' };
 const short = n => String(n || '').replace(/^(S\+U|S|U)\s+/, '').replace(/\s*\(Berlin\)$/, '');
 const tileName = t => t.title || (CAT[t.type] ? CAT[t.type].name + (t.room ? ' · ' + roomName(t.room) : '') : (TILE_TYPES.find(x => x[0] === t.type) || [, ''])[1]);
 const catDevs = (cat, room) => DEV.filter(d => CAT[cat].types.includes(d.type) && !d.hidden && (!room || d.room === room));
@@ -2427,6 +2429,7 @@ function tileTap(t) {
   if (t.type === 'list') return openList(t);
   if (t.type === 'sun') return openSun();
   if (t.type === 'waste') return openWaste();
+  if (t.type === 'power') return openPower();
   if (t.type === 'cam') { const d = BY[t.dev] || DEV.find(x => x.type === 'camera'); return d ? openDevice(d) : openTileConfig(t); }
   if (t.type === 'people') return openPeople();
   if (t.type === 'quick') { const q = S.quick.find(x => x.id === t.q); if (q) runQuick(q); else openTileConfig(t); }
@@ -2510,7 +2513,7 @@ function addTile(pi) {
   openSheet(shead('tiles', 'Kachel hinzufügen', 'Was soll die Kachel zeigen?') + `<div class="card">${TILE_TYPES.map(([k, n]) =>
     `<div class="row" data-nt="${k}"><div class="ricon">${ic(CAT[k] ? CAT[k].icon : TILE_IC[k])}</div><div class="rtxt"><b>${n}</b></div><span class="chev">${ic('plus')}</span></div>`).join('')}</div>`,
   r => r.querySelectorAll('[data-nt]').forEach(row => row.onclick = () => {
-    const k = row.dataset.nt, t = { id: 't' + Date.now().toString(36), type: k, size: ['weather', 'transit', 'energy', 'clock', 'calendar', 'climate', 'air', 'list', 'waste'].includes(k) ? 'w' : 's' };
+    const k = row.dataset.nt, t = { id: 't' + Date.now().toString(36), type: k, size: ['weather', 'transit', 'energy', 'clock', 'calendar', 'climate', 'air', 'list', 'waste', 'power'].includes(k) ? 'w' : 's' };
     if (k === 'run') { t.dev = (DEV.find(d => d.id === 'p_wm') || DEV.find(d => d.type === 'plug'))?.id; t.prof = 'wash'; }
     if (k === 'cam') t.dev = DEV.find(d => d.type === 'camera')?.id;
     if (k === 'quick') t.q = S.quick[0]?.id;
@@ -3004,6 +3007,11 @@ function binSvg(k, open) {
 const listRows = rows => `<div class="tl">${rows.map(([a, b, c]) => `<div class="tlr${c ? ' ' + c : ''}"><b>${a}</b><span>${b}</span></div>`).join('')}</div>`;
 function tileTall(t) {
   const head = (icn, name) => `<div class="kt-h">${ic(icn)}<span>${esc(name)}</span></div>`;
+  if (t.type === 'power') {
+    const td = pwSum('day', 0), wk = pwSum('week', 0), mo = pwSum('month', 0), yr = pwSum('year', 0);
+    return { html: head('euro', tileName(t)) + `<div class="kt-v">${eur(td.cost)}<small>heute · ${fmt1(td.grid)} kWh</small></div>` +
+      listRows([['Woche', `${eur(wk.cost)} · ${Math.round(wk.grid)} kWh`], ['Monat', `${eur(mo.cost)} · ${Math.round(mo.grid)} kWh`], ['Hochr. Monat', eur(pwProject('month'))], ['Abr.-Jahr', `${eur(yr.cost)}`], ['Solar gespart', eur(mo.saved)]]) };
+  }
   if (CAT[t.type]) {
     const s = catSummary(t.type, t.room), ds = catDevs(t.type, t.room).sort((a, b) => !!isOn(b) - !!isOn(a));
     return { on: s.on, warn: s.warn, html: head(CAT[t.type].icon, tileName(t)) + `<div class="kt-v">${s.v}<small>${esc(s.s)}</small></div>` +
@@ -3081,6 +3089,14 @@ function tileTall(t) {
   return null;
 }
 function tileBody2(t, wide) {
+  if (t.type === 'power') {
+    const td = pwSum('day', 0), head = `<div class="kt-h">${ic('euro')}<span>${esc(tileName(t))}</span></div>`;
+    if (!wide) return { html: head + `<div class="kt-v">${eur(td.cost)}<small>heute · ${fmt1(td.grid)} kWh</small></div>` };
+    const mo = pwSum('month', 0), days = pwSeries('month', 0);
+    const mx = Math.max(0.1, ...days.map(d => d.cost)), today = new Date(now()).getDate();
+    return { html: head + `<div class="pwrow"><div class="kt-v">${eur(td.cost)}<small>heute · ${fmt1(td.grid)} kWh</small></div><div class="kt-v r">${eur(mo.cost)}<small>Monat · Hochr. ${eur(pwProject('month'))}</small></div></div>
+      <div class="pwbars">${days.map((d, i) => `<i class="${i + 1 === today ? 'now' : ''}" style="height:${Math.max(4, d.cost / mx * 100)}%"></i>`).join('')}</div>` };
+  }
   if (t.type === 'run') {
     const d = BY[t.dev]; if (!d) return { html: `<div class="kt-h">${ic('washer')}<span>Gerätelauf</span></div><div class="kt-x">Steckdose wählen – im Bearbeiten-Modus antippen</div>` };
     const r = RUN[d.id] || { state: 'idle' }, n = Date.now();
@@ -3271,6 +3287,136 @@ function openWasteRule(k) {
   openSheet(shead('trash', wName(k), 'Abholung einstellen') + '<div id="wrBody"></div>', () => draw());
 }
 
+/* ---------- Strom: Verbrauch & Kosten ---------- */
+// Demo: berechneter Tagesverlauf (Haushalt + Solarbank mit Akku). Mit Home Assistant kommen hier die Smart-Meter-Werte.
+const eur = v => (v ?? 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+const PWC = new Map();
+const hash01 = str => { let h = 2166136261; for (const c of str) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return ((h >>> 0) % 10000) / 10000; };
+function pwDay(key) {
+  if (PWC.has(key)) return PWC.get(key);
+  const d0 = pymd(key), wd = d0.getDay(), mon = d0.getMonth();
+  const f = (0.82 + 0.4 * hash01(key)) * (wd === 0 || wd === 6 ? 1.1 : 1) * (1 + 0.14 * Math.cos((mon + 0.5) / 12 * Math.PI * 2));
+  const grid = [], self = [], load = []; let bat = 0.3;
+  for (let h = 0; h < 24; h++) {
+    let l = 0, pv = 0;
+    for (let q = 0; q < 4; q++) { const t = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), h, q * 15 + 7); l += consModel(h + q / 4, t.getTime() / 1000) * f / 4000; pv += Math.min(800, pvAt(t)) / 4000; }
+    let use = Math.min(l, pv), rest = pv - use; bat = Math.min(1.6, bat + rest * 0.92);
+    if (use < l && (h >= 17 || h < 7)) { const dis = Math.min(l - use, bat, 0.25); use += dis; bat -= dis; }
+    load.push(l); self.push(use); grid.push(Math.max(0, l - use));
+  }
+  const r = { grid, self, load }; PWC.set(key, r); return r;
+}
+function pwPrice(key) {
+  const P = S.power || {}; let price = +P.price || 0, base = +P.base || 0;
+  for (const c of [...(P.changes || [])].sort((a, b) => a.from < b.from ? -1 : 1)) if (c.from <= key) { price = +c.price; base = +c.base; }
+  return { price, base };
+}
+const daysIn = (y, m) => new Date(y, m + 1, 0).getDate();
+function pwDayVal(key, upto) { // upto: Stunden (Bruchteil) bei heute
+  const D = pwDay(key), pr = pwPrice(key), d = pymd(key);
+  let grid = 0, self = 0;
+  const lim = upto ?? 24;
+  for (let h = 0; h < 24 && h < lim; h++) { const k = Math.min(1, lim - h); grid += D.grid[h] * k; self += D.self[h] * k; }
+  const baseDay = pr.base * 12 / 365 * Math.min(1, lim / 24);
+  return { grid, self, work: grid * pr.price / 100, baseC: baseDay, cost: grid * pr.price / 100 + baseDay, saved: self * pr.price / 100, h: D.grid, hs: D.self, d };
+}
+function billStart(ref) {
+  const [mm, dd] = String(S.power?.start || '01-01').split('-').map(Number);
+  let s = new Date(ref.getFullYear(), (mm || 1) - 1, dd || 1);
+  if (s > ref) s = new Date(ref.getFullYear() - 1, (mm || 1) - 1, dd || 1);
+  return s;
+}
+function pwRange(kind, off) { // Zeitraum [a, b) als Tage
+  const n = new Date(now()), t0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  let a, b;
+  if (kind === 'day') { a = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + off); b = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1); }
+  else if (kind === 'week') { const m = (t0.getDay() + 6) % 7; a = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() - m + off * 7); b = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7); }
+  else if (kind === 'month') { a = new Date(t0.getFullYear(), t0.getMonth() + off, 1); b = new Date(a.getFullYear(), a.getMonth() + 1, 1); }
+  else { const s = billStart(t0); a = new Date(s.getFullYear() + off, s.getMonth(), s.getDate()); b = new Date(a.getFullYear() + 1, a.getMonth(), a.getDate()); }
+  return { a, b, n, t0 };
+}
+function pwVal(d, n, t0) { // ein Tag bis jetzt
+  if (d > t0) return null;
+  const k = ymd(d); return pwDayVal(k, +d === +t0 ? n.getHours() + n.getMinutes() / 60 : null);
+}
+function pwSum(kind, off, cut) { // cut: nur bis zur gleichen Stelle wie heute (für Vergleiche)
+  const { a, b, n, t0 } = pwRange(kind, off), out = { grid: 0, self: 0, cost: 0, work: 0, baseC: 0, saved: 0, days: 0 };
+  let lim = b;
+  if (cut) { const cur = pwRange(kind, 0); lim = new Date(a.getTime() + (t0 - cur.a) + 86400000); }
+  for (let d = new Date(a); d < b && d < lim; d.setDate(d.getDate() + 1)) {
+    let v;
+    if (cut && +new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1) === +lim) v = pwDayVal(ymd(d), n.getHours() + n.getMinutes() / 60);
+    else v = pwVal(new Date(d), n, t0);
+    if (!v) break;
+    for (const k of ['grid', 'self', 'cost', 'work', 'baseC', 'saved']) out[k] += v[k];
+    out.days++;
+  }
+  return out;
+}
+function pwSeries(kind, off) {
+  const { a, b, n, t0 } = pwRange(kind, off);
+  if (kind === 'day') { const v = pwVal(a, n, t0); const lim = +a === +t0 ? n.getHours() + 1 : 24; const pr = pwPrice(ymd(a)); return Array.from({ length: 24 }, (_, h) => v && h < lim ? { l: String(h), grid: v.h[h], self: v.hs[h], cost: v.h[h] * pr.price / 100 } : { l: String(h), grid: 0, self: 0, cost: 0, empty: true }); }
+  if (kind === 'year') {
+    const out = [];
+    for (let m = 0; m < 12; m++) {
+      const ma = new Date(a.getFullYear(), a.getMonth() + m, a.getDate()), mb = new Date(a.getFullYear(), a.getMonth() + m + 1, a.getDate());
+      const o = { l: ma.toLocaleDateString('de-DE', { month: 'narrow' }), grid: 0, self: 0, cost: 0, empty: ma > t0 };
+      for (let d = new Date(ma); d < mb; d.setDate(d.getDate() + 1)) { const v = pwVal(new Date(d), n, t0); if (!v) break; o.grid += v.grid; o.self += v.self; o.cost += v.cost; }
+      out.push(o);
+    }
+    return out;
+  }
+  const out = [];
+  for (let d = new Date(a); d < b; d.setDate(d.getDate() + 1)) { const v = pwVal(new Date(d), n, t0); out.push(v ? { l: kind === 'week' ? WD[d.getDay()] : String(d.getDate()), grid: v.grid, self: v.self, cost: v.cost } : { l: kind === 'week' ? WD[d.getDay()] : String(d.getDate()), grid: 0, self: 0, cost: 0, empty: true }); }
+  return out;
+}
+function pwProject(kind) { // Hochrechnung auf den ganzen Zeitraum
+  const { a, b, n } = pwRange(kind, 0), s = pwSum(kind, 0), el = Math.max(0.05, (n - a) / 86400000), tot = (b - a) / 86400000;
+  return s.cost / el * tot;
+}
+let PWV = { kind: 'month', off: 0 };
+function openPower() {
+  const KINDS = [['day', 'Tag'], ['week', 'Woche'], ['month', 'Monat'], ['year', 'Jahr']];
+  const draw = () => {
+    const el = $('#pwBody'); if (!el) return;
+    const { kind, off } = PWV, { a, b } = pwRange(kind, off), cur = pwSum(kind, off), prev = pwSum(kind, off - 1, off === 0);
+    const ser = pwSeries(kind, off), mx = Math.max(0.05, ...ser.map(x => x.grid + x.self));
+    const title = kind === 'day' ? a.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })
+      : kind === 'week' ? `${a.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })} – ${new Date(b - 86400000).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric', year: 'numeric' })}`
+      : kind === 'month' ? a.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })
+      : `Abrechnungsjahr ${a.toLocaleDateString('de-DE')} – ${new Date(b - 86400000).toLocaleDateString('de-DE')}`;
+    const diff = prev.grid > 0 ? (cur.grid - prev.grid) / prev.grid * 100 : null;
+    const pn = { day: 'gestern', week: 'Vorwoche', month: 'Vormonat', year: 'Vorjahr' }[kind];
+    const lab = (i, x) => kind === 'day' ? (i % 6 === 0 ? x.l : '') : kind === 'month' ? ((i + 1) % 5 === 0 || i === 0 ? x.l : '') : x.l;
+    let h = `<div class="segs">${KINDS.map(([k, n]) => `<button class="seg ${kind === k ? 'on' : ''}" data-pk="${k}">${n}</button>`).join('')}</div>
+      <div class="calnav pwnav"><button data-po="-1">${ic('chevL')}</button><b>${esc(title)}</b><button data-po="1" ${off >= 0 ? 'disabled' : ''}>${ic('chev')}</button></div>
+      <div class="card pwchart"><div class="pwc">${ser.map((x, i) => `<div class="pwcol ${x.empty ? 'empty' : ''}"><div class="pwst"><i class="s" style="height:${x.self / mx * 100}%"></i><i class="g" style="height:${x.grid / mx * 100}%"></i></div><span>${lab(i, x)}</span></div>`).join('')}</div>
+        <div class="legend"><span><i style="background:var(--c-cons)"></i>Netzbezug</span><span><i style="background:var(--c-solar)"></i>Solar selbst genutzt</span></div></div>
+      <div class="stats">
+        <div class="stat"><span>Kosten</span><b>${eur(cur.cost)}</b></div>
+        <div class="stat"><span>Netzbezug</span><b>${fmt1(cur.grid)} kWh</b></div>
+        <div class="stat"><span>Arbeitspreis</span><b>${eur(cur.work)}</b></div>
+        <div class="stat"><span>Grundpreis</span><b>${eur(cur.baseC)}</b></div>
+        <div class="stat"><span>Solar gespart</span><b style="color:var(--ok)">${eur(cur.saved)}</b></div>
+        <div class="stat"><span>Solar genutzt</span><b>${fmt1(cur.self)} kWh</b></div>
+      </div>
+      ${diff != null ? `<div class="note pwcmp ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${Math.abs(Math.round(diff))} % Netzbezug gegenüber ${pn}${off === 0 && kind !== 'day' ? ' (gleicher Zeitpunkt)' : off === 0 ? ' bis zur gleichen Uhrzeit' : ''}</div>` : ''}`;
+    if (off === 0 && kind !== 'day') h += `<div class="note">Hochrechnung ${kind === 'week' ? 'Woche' : kind === 'month' ? 'Monat' : 'Abrechnungsjahr'}: <b>${eur(pwProject(kind))}</b></div>`;
+    const P = S.power || {};
+    if (+P.abschlag > 0) {
+      const yr = pwProject('year'), pay = +P.abschlag * 12, d = pay - yr;
+      h += `<div class="sectiontitle">Abschlag-Check</div><div class="card"><div class="row"><div class="rtxt"><b>Hochrechnung Abrechnungsjahr</b><span>bei aktuellem Verbrauch</span></div><b>${eur(yr)}</b></div>
+        <div class="row"><div class="rtxt"><b>Abschläge</b><span>12 × ${eur(+P.abschlag)}</span></div><b>${eur(pay)}</b></div>
+        <div class="row"><div class="rtxt"><b>${d >= 0 ? 'Voraussichtliches Guthaben' : 'Voraussichtliche Nachzahlung'}</b><span>${Math.abs(d) < 20 ? 'Abschlag passt gut' : d >= 0 ? 'Abschlag könnte sinken' : 'Abschlag eher erhöhen'}</span></div><b style="color:${d >= 0 ? 'var(--ok)' : 'var(--warn)'}">${eur(Math.abs(d))}</b></div></div>`;
+    }
+    h += `<div class="sub" style="text-align:center;margin-top:10px">Demo-Werte · ${fmt1(pwPrice(ymd(new Date(now()))).price)} ct/kWh · Grundpreis ${eur(pwPrice(ymd(new Date(now()))).base)}/Monat · Preise in Verwaltung → Strom</div>`;
+    el.innerHTML = h;
+    el.querySelectorAll('[data-pk]').forEach(b => b.onclick = () => { PWV = { kind: b.dataset.pk, off: 0 }; draw(); });
+    el.querySelectorAll('[data-po]').forEach(b => b.onclick = () => { PWV.off = Math.min(0, PWV.off + +b.dataset.po); draw(); });
+  };
+  openSheet(shead('euro', 'Stromkosten', 'Verbrauch vom Smart Meter') + '<div id="pwBody"></div>', () => draw());
+}
+
 /* ---------- Verwaltung: Raumklima, Müll, Personen ---------- */
 function adminExtra() {
   const C = S.climate, W = S.waste, P = S.people || [];
@@ -3287,6 +3433,15 @@ function adminExtra() {
     <div class="field"><label>Zurück zur Gesamtansicht nach (Sek.)</label>${num('pIdle', S.planIdle ?? 30)}</div>
     <div class="field"><label>Steckdose „viel Verbrauch“ ab (W)</label>${num('pHigh', S.plugHigh ?? 300, 70)}</div>
     <div class="note">0 Sekunden = nie automatisch zurück.</div></div>
+  <div class="sectiontitle">Strom</div><div class="card">
+    <div class="field"><label>Arbeitspreis (ct/kWh)</label><input type="number" step="0.01" id="pwP" value="${S.power.price}" style="max-width:80px"></div>
+    <div class="field"><label>Grundpreis (€/Monat)</label><input type="number" step="0.01" id="pwB" value="${S.power.base}" style="max-width:80px"></div>
+    <div class="field"><label>Abschlag (€/Monat)</label><input type="number" step="1" id="pwA" value="${S.power.abschlag}" style="max-width:80px"></div>
+    <div class="field"><label>Abrechnungsjahr beginnt am</label><input type="date" id="pwS" value="${new Date().getFullYear()}-${S.power.start || '01-01'}"></div>
+    ${(S.power.changes || []).map((c, i) => `<div class="row"><div class="rtxt"><b>Ab ${esc(fmtD(c.from, 1))}</b><span>${String(c.price).replace('.', ',')} ct/kWh · ${eur(+c.base)}/Monat</span></div><button class="btn danger" data-pwx="${i}" style="flex:none;padding:6px 10px">${ic('trash')}</button></div>`).join('')}
+    <div class="field"><label>Preisänderung ab</label><input type="date" id="pwCd"></div>
+    <div class="field"><label>Neuer Preis</label><input type="number" step="0.01" id="pwCp" placeholder="ct" style="max-width:64px"><input type="number" step="0.01" id="pwCb" placeholder="€" style="max-width:64px"><button class="btn" id="pwCadd" style="flex:none;padding:8px 12px">${ic('plus')}</button></div>
+    <div class="note">Die Werte oben gelten bis zur ersten Preisänderung. Ältere Zeiträume werden immer mit dem damals gültigen Preis gerechnet.</div></div>
   <div class="sectiontitle" id="admWaste">Müllabfuhr</div><div class="card">
     ${WTYPES.map(([k, n, col]) => { const r = (W.rules || []).find(x => x.type === k), nx = r ? ruleDates(r, new Date(new Date().toDateString()), new Date(Date.now() + 400 * 86400000))[0] : null;
       return `<div class="row" data-wr="${k}"><div class="ricon"><i class="wdot big" style="background:${col}"></i></div><div class="rtxt"><b>${n}</b><span>${esc(ruleText(r))}${nx ? ' · nächste ' + esc(fmtD(ymd(nx))) : ''}</span></div><span class="chev">${ic('chev')}</span></div>`; }).join('')}
@@ -3307,6 +3462,15 @@ function bindAdminExtra(el, save) {
   const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
   el.querySelectorAll('[data-wr]').forEach(r => r.onclick = () => openWasteRule(r.dataset.wr));
   $('#wRem', el).onchange = e => { W.remind = e.target.value || '18:00'; saveSettings(); };
+  const PW = S.power, pv = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(i.value); saveSettings(); refresh(); }; };
+  pv('pwP', v => PW.price = +v || 0); pv('pwB', v => PW.base = +v || 0); pv('pwA', v => PW.abschlag = +v || 0); pv('pwS', v => { if (v) PW.start = v.slice(5); });
+  el.querySelectorAll('[data-pwx]').forEach(b => b.onclick = () => { PW.changes.splice(+b.dataset.pwx, 1); saveSettings(); renderAdmin(); });
+  $('#pwCadd', el).onclick = () => {
+    const d = $('#pwCd', el).value, p = $('#pwCp', el).value, bb = $('#pwCb', el).value;
+    if (!d || p === '') return toast('Datum und Preis eintragen');
+    PW.changes = (PW.changes || []).filter(c => c.from !== d); PW.changes.push({ from: d, price: +p, base: bb === '' ? PW.base : +bb }); PW.changes.sort((a, b) => a.from < b.from ? -1 : 1);
+    saveSettings(); renderAdmin(); toast('Preisänderung gespeichert');
+  };
   $('#wImp', el).onclick = () => $('#wImpFile', el).click();
   $('#wImpFile', el).onchange = e => {
     const f = e.target.files[0]; if (!f) return; const fr = new FileReader();
