@@ -265,7 +265,6 @@ input,select,textarea{font-size:16px!important}
 .th-cyber{--tabbg:#06070a}.th-cyber.day{--tabbg:#14161c}
 html{background:var(--tabbg)!important}
 body{background-color:var(--bg)}
-html.gapfix .tabbar{padding-bottom:4px}
 .rlabel{text-shadow:0 1px 2px rgba(255,255,255,.5)}
 .dark .rlabel,.rlabel.night{text-shadow:0 1px 3px rgba(0,0,0,.7)}
 
@@ -1085,8 +1084,6 @@ html.mute.dark .rlabel{text-shadow:0 1px 3px rgba(0,0,0,.8)}
 
 /* ---------- v0.13: Tab-Leiste bündig unten, einklappbar ---------- */
 :root{--tbc:24px;--sab:env(safe-area-inset-bottom)}
-html.gapfix #app{bottom:calc(-1 * var(--gap))}
-html.gapfix .tabbar{padding-bottom:calc(var(--sab) + 4px)}
 .view{padding-bottom:calc(var(--tbc) + var(--sab))}
 .tabbar{position:absolute;left:0;right:0;bottom:0;z-index:30;display:block;padding:0 6px calc(var(--sab) + 4px);
   transition:transform .32s cubic-bezier(.25,1,.4,1),background-color .8s;touch-action:none}
@@ -1160,3 +1157,12 @@ html.anth{--tabbg:#2a2d31}
 .btn:disabled{opacity:.45}
 .th-steam .cfd.on{border-color:#e0b25c}
 .th-matrix .cfstr button.on i{background:var(--mx);border-color:var(--mx)}
+
+/* ---------- v0.13.1: volle Höhe wie Kupferkamm (html/body absolut mit Skript-Höhe) + Tastatur ---------- */
+html,body{position:absolute;top:0;left:0;width:100%;height:var(--hoehe,100%)}
+#app,.backdrop,.lock{position:absolute}
+.popover,.toast{position:absolute}
+.th-cyber body::after,.th-matrix body::after{position:absolute}
+.sheet{position:absolute;bottom:var(--kb,0px);transition:transform .3s cubic-bezier(.2,.8,.2,1),bottom .25s ease}
+html.kbopen .sheet{max-height:calc(var(--vvh,60vh) - 24px);border-radius:22px}
+html.kbopen .tabbar{visibility:hidden}

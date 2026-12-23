@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.13';
+const VERSION = '0.13.1';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -3093,20 +3093,42 @@ function isStandalone() {
 }
 let GAP = 0;
 function fitHeight() {
-  // iOS 26: Home-Bildschirm-App bekommt weniger Höhe als der Bildschirm hat; darunter zeichnet iOS nur die
-  // Seitenfarbe (= Tab-Leisten-Farbe, siehe style.css). Erkannt → Tab-Leiste ohne zusätzlichen Abstand unten.
+  // v0.13.1 wie Kupferkamm: Als Home-Bildschirm-App meldet iOS die Höhe ohne Statusleiste – dann volle
+  // Bildschirmhöhe nehmen und die Seite selbst so hoch machen (html/body absolut, nicht am Bildschirm festgeheftet).
   const html = document.documentElement;
-  let gap = 0;
-  if (isStandalone()) {
-    const portrait = window.innerHeight >= window.innerWidth;
-    const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-    const d = full - window.innerHeight;
-    if (d > 0 && d < 200) gap = d;
+  if (KB.on) return; // Tastatur offen: Höhe nicht anfassen
+  let h = window.innerHeight, gap = 0;
+  if (isStandalone() && window.innerHeight > window.innerWidth) {
+    const d = screen.height - window.innerHeight;
+    if (d > 0 && d < 120) { h = screen.height; gap = d; }
   }
-  GAP = gap;
-  html.classList.toggle('gapfix', gap > 0);
-  html.style.setProperty('--gap', gap + 'px');
+  GAP = gap; HOEHE = h;
+  html.style.setProperty('--hoehe', h + 'px');
+  window.scrollTo(0, 0);
 }
+/* v0.13.1: Tastatur – Fenster von unten rutscht über die Tastatur, Eingabefeld in die Mitte */
+const KB = { on: false, h: 0 };
+let HOEHE = window.innerHeight;
+function kbUpdate() {
+  const vv = window.visualViewport; if (!vv) return;
+  const vis = vv.offsetTop + vv.height, kb = Math.round(HOEHE - vis), on = kb > 150;
+  const html = document.documentElement;
+  if (on) {
+    KB.on = true; KB.h = kb;
+    html.style.setProperty('--kb', kb + 'px'); html.style.setProperty('--vvh', Math.round(vv.height) + 'px'); html.classList.add('kbopen');
+    const a = document.activeElement, sb = $('#sheetBody');
+    if (a && sb && sb.contains(a)) {
+      const r = a.getBoundingClientRect(), rb = sb.getBoundingClientRect();
+      sb.scrollTop += (r.top + r.height / 2) - (rb.top + rb.height / 2);
+    }
+  } else if (KB.on) {
+    KB.on = false; KB.h = 0; html.style.setProperty('--kb', '0px'); html.classList.remove('kbopen'); fitHeight();
+  }
+  if (window.scrollY) window.scrollTo(0, 0);
+}
+if (window.visualViewport) { visualViewport.addEventListener('resize', () => setTimeout(kbUpdate, 30)); visualViewport.addEventListener('scroll', () => setTimeout(kbUpdate, 30)); }
+document.addEventListener('focusin', () => setTimeout(kbUpdate, 350));
+document.addEventListener('focusout', () => setTimeout(() => { kbUpdate(); if (!KB.on) window.scrollTo(0, 0); }, 120));
 window.addEventListener('resize', fitHeight);
 window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
 fitHeight();
