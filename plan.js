@@ -11,6 +11,13 @@ const DEFAULTS = {
   ortName: 'Berlin', lat: 52.52, lon: 13.405,
   style: 'modern',              // 'modern' | 'steam' (Steampunk) | 'cyber' (Cyberpunk)
   themeMode: 'auto',            // 'auto' (Anthrazit) | 'autoBlue' | 'light' | 'dark' (Anthrazit) | 'darkBlue'
+  // Lampengruppen: schalten alle Mitglieder gemeinsam; collapse = im Grundriss nur ein gemeinsamer Knopf
+  groups: [
+    { id: 'g_ess', name: 'Essbereich', room: 'wohnen', members: ['l_ess1', 'l_ess2', 'l_ess3'], collapse: true },
+    { id: 'g_tv', name: 'Fernseher-Licht', room: 'wohnen', members: [], collapse: true },
+  ],
+  // Hue Sync Box: Namen der HDMI-Eingänge 1–4
+  syncInputs: ['TV', 'frei', 'frei', 'frei'],
   // Kaffeevollautomat: Favorit (für „Guten Morgen“ und Schnellwahl), Brüh-Erkennung an der Mess-Steckdose ab … Watt
   coffee: { fav: 'cappuccino', favStrength: 3, favMl: 0, thr: 800 },
   status: ['solar', 'akku', 'verbrauch', 'innen', 'warnung'],
@@ -20,13 +27,13 @@ const DEFAULTS = {
       l_diele: 'on:60', s_kueche: 'on', t_wz: 'target:22' } },
     { id: 'q_abend', name: 'Guten Abend', icon: 'moon', acts: {
       c_wz: 'pos:0', c_sz: 'pos:0', c_kind: 'pos:0',
-      l_wz: 'on:40', l_steh: 'on:60', l_ess: 'on:50', l_diele: 'on:30', s_terrasse: 'on' } },
+      l_wz: 'on:40', l_steh: 'on:60', g_ess: 'on:50', l_diele: 'on:30', s_terrasse: 'on' } },
     { id: 'q_aus', name: 'Alles aus', icon: 'power', acts: {
-      l_wz: 'off', l_steh: 'off', l_ess: 'off', l_sz: 'off', l_nacht: 'off', l_kind: 'off', l_diele: 'off',
+      l_wz: 'off', l_steh: 'off', g_ess: 'off', l_sz: 'off', l_nacht: 'off', l_kind: 'off', l_diele: 'off',
       s_bad: 'off', s_kueche: 'off', s_terrasse: 'off', p_tv: 'off', p_desk: 'off',
-      sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause', tv_wz: 'off', tv_sz: 'off' } },
+      sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause', tv_wz: 'off', tv_sz: 'off', hs_box: 'sync:off' } },
     { id: 'q_kino', name: 'Kino', icon: 'film', acts: {
-      c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play', tv_wz: 'app:Netflix' } },
+      c_wz: 'pos:0', l_wz: 'off', g_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play', tv_wz: 'app:Netflix', hs_box: 'sync:on' } },
   ],
   // Raumklima: Luftfeuchte-Grenzen (%) und Wohlfühltemperatur je Raum (°C von–bis)
   climate: { ok: 60, warn: 60, urgent: 70, dry: 35,
@@ -168,7 +175,10 @@ const PLAN = {
 const DEVICES = [
   { id: 'l_wz',    type: 'light', name: 'Deckenlicht', room: 'wohnen',   x: 9.4,  y: 6.1,  brand: 'Philips Hue', model: 'White & Color', color: true, radius: 3.6, st: { on: false, bri: 80, color: '#ffd8a8' } },
   { id: 'l_steh',  type: 'light', name: 'Stehlampe',   room: 'wohnen',   x: 11.3, y: 4.95, brand: 'Philips Hue', model: 'White & Color', color: true, radius: 2.6, st: { on: true,  bri: 60, color: '#ffa25c' } },
-  { id: 'l_ess',   type: 'light', name: 'Esstisch',    room: 'wohnen',   x: 6.45, y: 6.25, brand: 'Philips Hue', model: 'White Ambiance', ct: true,  radius: 2.4, st: { on: false, bri: 70, color: '#ffe0b5' } },
+  // Esstisch: 3 Hängelampen, gruppiert als „Essbereich“ (siehe groups oben)
+  { id: 'l_ess1',  type: 'light', name: 'Esstisch links',  room: 'wohnen', x: 6.0,  y: 6.25, brand: 'Philips Hue', model: 'White Ambiance', ct: true, radius: 1.7, st: { on: false, bri: 70, color: '#ffe0b5' } },
+  { id: 'l_ess2',  type: 'light', name: 'Esstisch Mitte',  room: 'wohnen', x: 6.45, y: 6.25, brand: 'Philips Hue', model: 'White Ambiance', ct: true, radius: 1.7, st: { on: false, bri: 70, color: '#ffe0b5' } },
+  { id: 'l_ess3',  type: 'light', name: 'Esstisch rechts', room: 'wohnen', x: 6.9,  y: 6.25, brand: 'Philips Hue', model: 'White Ambiance', ct: true, radius: 1.7, st: { on: false, bri: 70, color: '#ffe0b5' } },
   { id: 'l_sz',    type: 'light', name: 'Deckenlicht', room: 'schlafen', x: 10.3, y: 2.0,  brand: 'Philips Hue', model: 'White & Color', color: true, radius: 3.2, st: { on: false, bri: 70, color: '#ffe0b5' } },
   { id: 'l_nacht', type: 'light', name: 'Nachttisch',  room: 'schlafen', x: 12.45, y: 0.72, brand: 'Philips Hue', model: 'Go', color: true, radius: 1.8, st: { on: false, bri: 40, color: '#ff8a6a' } },
   { id: 'l_kind',  type: 'light', name: 'Deckenlicht', room: 'kind',     x: 5.0,  y: 1.3,  brand: 'Philips Hue', model: 'White & Color', color: true, radius: 3.2, st: { on: false, bri: 80, color: '#ffe0b5' } },
@@ -207,5 +217,8 @@ const DEVICES = [
   // Fernseher mit Fire TV Stick
   { id: 'tv_wz',   type: 'tv', name: 'Fernseher',      room: 'wohnen',   x: 8.3,  y: 4.27, brand: 'Amazon', model: 'Fire TV Stick', tvSize: 65, mount: 'sb', face: 'S', st: { on: false, app: '' } },
   { id: 'tv_sz',   type: 'tv', name: 'Fernseher',      room: 'schlafen', x: 9.95, y: 1.95, brand: 'Amazon', model: 'Fire TV Stick', tvSize: 45, mount: 'hsb', face: 'E', st: { on: false, app: '' } },
+  // Hue Sync Box: steuert die Sync-Lampen hinter dem Fernseher (Lampen wählst du in der Verwaltung)
+  { id: 'hs_box',  type: 'syncbox', name: 'Hue Sync Box',  room: 'wohnen',   x: 8.85, y: 4.35, brand: 'Philips Hue', model: 'Play HDMI Sync Box', tv: 'tv_wz', lights: [],
+    st: { on: true, sync: false, mode: 'video', intensity: 'moderate', bri: 80, input: 1 } },
   { id: 'sol',     type: 'solar', name: 'Solarbank',   room: 'terrasse', x: 11.05, y: 8.45, brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 46, out: 200, today: 0 } },
 ];

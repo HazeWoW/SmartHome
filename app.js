@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.13.1';
+const VERSION = '0.14';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -16,6 +16,8 @@ const hhmm = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-di
 /* ---------------- Icons ---------------- */
 const IC = {
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  bulbs: '<path d="M3 3h18M6 3v4M12 3v6M18 3v4"/><path d="M3.5 11L6 7l2.5 4z"/><path d="M9.5 13L12 9l2.5 4z"/><path d="M15.5 11L18 7l2.5 4z"/><path d="M6 14v1M12 16v1M18 14v1"/>',
+  sync: '<rect x="6" y="7" width="12" height="9" rx="1.5"/><path d="M3 9.5v4M21 9.5v4M9 3.5h6M12 19v2M9 21h6"/>',
   coffee: '<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3c-.6 1 .6 2 0 3M12 3c-.6 1 .6 2 0 3"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -94,7 +96,7 @@ const IC = {
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
-const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact', speaker: 'speaker', satellite: 'speaker', tv: 'tv', meter: 'gauge', coffee: 'coffee' };
+const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact', speaker: 'speaker', satellite: 'speaker', tv: 'tv', meter: 'gauge', coffee: 'coffee', group: 'bulbs', syncbox: 'sync' };
 const devIcon = d => d.icon || (d.type === 'satellite' && d.role === 'sub' ? 'sub' : TYPE_IC[d.type]);
 /* ---------- v0.13: Knopfleiste rechts – eingeklappt, Menüknopf ---------- */
 const CTL = { open: false, timer: 0, sig: '' };
@@ -141,6 +143,105 @@ function ctlSync() {
   }
 }
 
+
+/* ---------- v0.14: Lampengruppen + Hue Sync Box ---------- */
+const SYNC_MODE = { video: 'Video', music: 'Musik', game: 'Spiel' };
+const SYNC_INT = { subtle: 'Dezent', moderate: 'Mittel', high: 'Hoch', intense: 'Intensiv' };
+const SYNC_SPD = { subtle: 0.45, moderate: 0.8, high: 1.25, intense: 1.9 };
+// Farbe einer Sync-Lampe: wechselt passend „zum Bild“ (Demo), je Lampe leicht versetzt
+function syncCol(sb, i, t) {
+  const st = sb ? sb.st : { mode: 'video', intensity: 'moderate', bri: 80 }, sp = SYNC_SPD[st.intensity] || 0.8;
+  let hue, bri;
+  if (st.mode === 'music') { const beat = Math.pow(Math.max(0, Math.sin(t * 7.5 * sp)), 6); hue = (t * 40 * sp + i * 70) % 360; bri = 0.35 + 0.65 * beat; }
+  else if (st.mode === 'game') { hue = (200 + 160 * fxNoise(t * 2.2 * sp, i * 2.1)) % 360; bri = 0.6 + 0.4 * Math.abs(fxNoise(t * 4 * sp, i)); }
+  else { hue = (210 + 120 * fxNoise(t * 0.35 * sp, i * 1.3) + 60 * Math.sin(t * 0.07)) % 360; bri = 0.65 + 0.3 * fxNoise(t * 1.1 * sp, i + 3); }
+  const hx = hsvHex((hue + 360) % 360, 0.85, 1);
+  return { c: hex(hx), hex: hx, bri: clamp(bri * (st.bri || 80) / 100, 0.05, 1) };
+}
+function syncSet(d, on, quiet) {
+  if (REPLAY.on) return toast('Rückblick läuft – Steuern ist pausiert');
+  const ls = (d.lights || []).map(id => BY[id]).filter(Boolean);
+  if (on && !ls.length) { if (!quiet) toast('Erst Sync-Lampen wählen: Verwaltung → Geräte → Hue Sync Box'); return; }
+  for (const l of ls) {
+    if (on && !l.st.sync) { l._pre = { on: l.st.on, bri: l.st.bri, color: l.st.color }; Object.assign(l.st, { sync: true, on: true }); }
+    if (!on && l.st.sync) { Object.assign(l.st, { sync: false }, l._pre || { on: false }); }
+    histRec(l.id, { on: l.st.on });
+  }
+  setDev(d.id, { sync: on }, quiet); dirty = true;
+}
+// Wand hinter dem Fernseher: farbiges Licht der Sync-Lampen (links, rechts, oben)
+function syncGlow(tv, tn) {
+  const sb = DEV.find(x => x.type === 'syncbox' && x.tv === tv.id && x.st.sync); if (!sb) return false;
+  const g = tvGeom(tv), b = g.tv, f = FACE_N[tvFace(tv)], nx = f[0], ny = f[1], lx = -ny, ly = nx;
+  const cx = (b.r[0] + b.r[2]) / 2 - nx * 0.12, cy = (b.r[1] + b.r[3]) / 2 - ny * 0.12, w = Math.max(b.r[2] - b.r[0], b.r[3] - b.r[1]);
+  const zm = (b.z1 + b.z2) / 2, t = tn / 1000, sc = view.scale;
+  const spots = [[cx - lx * w * 0.5, cy - ly * w * 0.5, zm, 0], [cx + lx * w * 0.5, cy + ly * w * 0.5, zm, 1], [cx, cy, b.z2 + 0.08, 2]];
+  if (FOCUS && devRoom(tv) !== FOCUS) return true;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const [x, y, z, i] of spots) {
+    const c = syncCol(sb, i, t), p = proj(x, y, z), r = sc * w * (0.75 + 0.15 * c.bri);
+    const gr = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], r);
+    gr.addColorStop(0, rgb(c.c, 0.55 * c.bri)); gr.addColorStop(0.45, rgb(c.c, 0.22 * c.bri)); gr.addColorStop(1, rgb(c.c, 0));
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.ellipse(p[0], p[1], r, r * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore(); return true;
+}
+function openGroup(g) {
+  const sb = g.st.sync ? DEV.find(x => x.type === 'syncbox' && g.members.some(id => (x.lights || []).includes(id))) : null;
+  const h = shead('bulbs', g.name, `${roomName(g.room)} · ${g.members.length} Lampen`) + `<div class="card">
+    <div class="row" data-gfull="1"><div class="ricon light">${ic('bulbs')}</div><div class="rtxt"><b>${esc(g.name)} (alle)</b><span data-val="${g.id}"></span></div><label class="tog"><input type="checkbox" data-tog="${g.id}"><span></span></label></div>
+    ${sb ? `<div class="row" data-gsync="1"><div class="ricon">${ic('sync')}</div><div class="rtxt"><b>Hue Sync</b><span>${esc(valText(sb))}</span></div><span class="chev">${ic('chev')}</span></div>` : ''}</div>
+    <div class="sectiontitle">Einzeln</div><div class="card">${g.members.map(id => BY[id]).filter(Boolean).map(devRow).join('')}</div>`;
+  openSheet(h, r => {
+    bindRows(r);
+    const f = r.querySelector('[data-gfull]'); f.onclick = e => { if (e.target.closest('.tog')) return; g._full = true; openDevice(g); g._full = false; };
+    const sy = r.querySelector('[data-gsync]'); if (sy) sy.onclick = () => openSync(sb);
+  }, () => updateValues($('#sheetBody')));
+}
+function editGroup(i) {
+  const g = S.groups[i]; if (!g) return;
+  const h = shead('bulbs', 'Lampengruppe', 'Gemeinsam schalten') + `<div class="card">
+    <div class="field"><label>Name</label><input type="text" id="gName" value="${esc(g.name)}"></div>
+    <div class="field"><label>Raum</label><select id="gRoom">${opt(FLOOR.rooms.map(r => [r.id, r.name]), g.room)}</select></div>
+    <div class="field"><label>Im Grundriss als ein Knopf</label><label class="tog"><input type="checkbox" id="gCol" ${g.collapse !== false ? 'checked' : ''}><span></span></label></div></div>
+    <div class="sectiontitle">Lampen</div><div class="card">${DEV.filter(d => d.type === 'light').map(d => `<label class="check"><input type="checkbox" data-gm="${d.id}" ${(g.members || []).includes(d.id) ? 'checked' : ''}>${ic('bulb')}<span>${esc(d.name)} · ${roomName(d.room)}</span></label>`).join('')}</div>
+    <div class="btnrow"><button class="btn danger" id="gDel">${ic('trash')} Gruppe löschen</button></div>`;
+  openSheet(h, r => {
+    const sv = () => { saveSettings(); rebuild(); };
+    $('#gName', r).onchange = e => { g.name = e.target.value.trim() || g.name; sv(); };
+    $('#gRoom', r).onchange = e => { g.room = e.target.value; sv(); };
+    $('#gCol', r).onchange = e => { g.collapse = e.target.checked; sv(); };
+    r.querySelectorAll('[data-gm]').forEach(c => c.onchange = () => { g.members = [...r.querySelectorAll('[data-gm]')].filter(x => x.checked).map(x => x.dataset.gm); sv(); });
+    $('#gDel', r).onclick = () => { if (!confirm(`Gruppe „${g.name}“ löschen? Die Lampen bleiben.`)) return; S.groups.splice(i, 1); for (const q of S.quick) if (q.acts) delete q.acts[g.id]; saveSettings(); closeSheet(); rebuild(); };
+  });
+  $('#sheet').addEventListener('transitionend', () => { if (!$('#sheet').classList.contains('on') && curTab === 'v-admin') renderAdmin(); }, { once: true });
+}
+function openSync(d) {
+  const chips = (k, map) => Object.entries(map).map(([v, n]) => `<button class="chip" data-${k}="${v}">${n}</button>`).join('');
+  const h = shead('sync', d.name, `${roomName(d.room)} · ${d.model}`) + `
+    <div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><label class="tog"><input type="checkbox" id="sbOn"><span></span></label></div>
+      ${(d.lights || []).length ? '' : '<div class="sub" style="margin-top:6px">Noch keine Sync-Lampen gewählt – Verwaltung → Geräte → Hue Sync Box.</div>'}</div>
+    <div class="ctl"><div class="lbl">Modus</div><div class="chips wrap">${chips('sm', SYNC_MODE)}</div></div>
+    <div class="ctl"><div class="lbl">Stärke</div><div class="chips wrap">${chips('si', SYNC_INT)}</div></div>
+    <div class="ctl"><div class="lbl">Helligkeit <b id="sbBL"></b></div>${slider('sbB', d.st.bri, 1, 100)}</div>
+    <div class="ctl"><div class="lbl">HDMI-Eingang</div><div class="chips wrap">${[1, 2, 3, 4].map(i => `<button class="chip" data-sin="${i}">${i} · ${esc((S.syncInputs || [])[i - 1] || '')}</button>`).join('')}</div></div>
+    <div class="sectiontitle">Sync-Lampen</div><div class="card">${(d.lights || []).map(id => BY[id]).filter(Boolean).map(l => `<div class="row"><div class="ricon light">${ic('bulb')}</div><div class="rtxt"><b>${esc(l.name)}</b><span data-val="${l.id}"></span></div><i class="sbdot" data-sbd="${l.id}"></i></div>`).join('') || '<div class="note">keine</div>'}</div>`;
+  openSheet(h, r => {
+    $('#sbOn', r).onchange = e => syncSet(d, e.target.checked);
+    r.querySelectorAll('[data-sm]').forEach(b => b.onclick = () => setDev(d.id, { mode: b.dataset.sm }));
+    r.querySelectorAll('[data-si]').forEach(b => b.onclick = () => setDev(d.id, { intensity: b.dataset.si }));
+    r.querySelectorAll('[data-sin]').forEach(b => b.onclick = () => setDev(d.id, { input: +b.dataset.sin }));
+    bindSlider($('#sbB', r), (v, fin) => { $('#sbBL').textContent = v + ' %'; setDev(d.id, { bri: v }, !fin); });
+  }, () => {
+    if (!$('#sbOn')) return;
+    $('#sbOn').checked = !!d.st.sync; $('#sbBL').textContent = d.st.bri + ' %';
+    $$('[data-sm]').forEach(b => b.classList.toggle('on', b.dataset.sm === d.st.mode));
+    $$('[data-si]').forEach(b => b.classList.toggle('on', b.dataset.si === d.st.intensity));
+    $$('[data-sin]').forEach(b => b.classList.toggle('on', +b.dataset.sin === d.st.input));
+    updateValues($('#sheetBody'));
+    const t = performance.now() / 1000; $$('[data-sbd]').forEach(el => { const l = BY[el.dataset.sbd]; el.style.background = l && l.st.sync ? syncCol(d, d.lights.indexOf(l.id), t).hex : 'var(--surface2)'; });
+  });
+}
 
 /* ---------- v0.13: Kaffeevollautomat Siemens EQ.9 plus connect s500 ---------- */
 // [Schlüssel, Name, Standardmenge ml, min, max, Kaffee (Stärke wählbar), 2 Tassen möglich, Milch]
@@ -279,7 +380,7 @@ function openCoffee(d) {
   }, upd);
 }
 
-const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt', speaker: 'Lautsprecher', satellite: 'Heimkino-Lautsprecher', tv: 'Fernseher (Fire TV)', meter: 'Messkreis (z. B. Shelly)', coffee: 'Kaffeevollautomat' };
+const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt', speaker: 'Lautsprecher', satellite: 'Heimkino-Lautsprecher', tv: 'Fernseher (Fire TV)', meter: 'Messkreis (z. B. Shelly)', coffee: 'Kaffeevollautomat', group: 'Lampengruppe', syncbox: 'Hue Sync Box' };
 
 /* ---------------- Einstellungen ---------------- */
 const LS = 'wohnwerk.settings.v1';
@@ -310,7 +411,21 @@ function loadSettings() {
     for (const q of S.quick) if (q.acts) delete q.acts.p_kaffee;
   }
   S.coffee = Object.assign({ fav: 'cappuccino', favStrength: 3, favMl: 0, thr: 800 }, s.coffee || {});
-  S.migr = Math.max(S.migr || 0, 6);
+  S.syncInputs = s.syncInputs || deep(DEFAULTS.syncInputs);
+  if ((S.migr || 0) < 7) { // v0.14: Esstisch → 3 Lampen + Gruppe „Essbereich“, Hue Sync Box
+    S.groups = deep(DEFAULTS.groups);
+    const o = S.devices.l_ess; if (o && o.x != null) { [-0.45, 0, 0.45].forEach((dx, i) => { S.devices['l_ess' + (i + 1)] = { x: +(o.x + dx).toFixed(2), y: o.y, room: o.room }; }); }
+    delete S.devices.l_ess;
+    for (const q of S.quick) if (q.acts && q.acts.l_ess) { q.acts.g_ess = q.acts.l_ess; delete q.acts.l_ess; }
+    const ad = { q_kino: { hs_box: 'sync:on' }, q_aus: { hs_box: 'sync:off' } };
+    for (const q of S.quick) if (ad[q.id]) q.acts = Object.assign({}, ad[q.id], q.acts || {});
+    // deine selbst angelegten Lampen direkt am Fernseher → Sync-Lampen und Gruppe „Fernseher-Licht“
+    const tvo = S.devices.tv_wz || {}, tx = tvo.x ?? 8.3, ty = tvo.y ?? 4.27;
+    const near = (S.customDevices || []).filter(d => d.type === 'light' && Math.hypot((S.devices[d.id]?.x ?? d.x) - tx, (S.devices[d.id]?.y ?? d.y) - ty) < 1.6).map(d => d.id);
+    if (near.length) { S.groups.find(g => g.id === 'g_tv').members = near; S.devices.hs_box = Object.assign(S.devices.hs_box || {}, { lights: near }); }
+  }
+  S.groups = S.groups || deep(DEFAULTS.groups);
+  S.migr = Math.max(S.migr || 0, 7);
 }
 function saveSettings() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 loadSettings();
@@ -334,11 +449,34 @@ function buildDevices() {
     if (o.door !== undefined) dev.door = o.door;
     if (o.measure !== undefined) dev.measure = o.measure;
     if (o.plug !== undefined) dev.plug = o.plug;
+    if (o.lights) dev.lights = o.lights.slice();
+    if (o.tv !== undefined) dev.tv = o.tv;
     for (const k of ['tvSize', 'mount', 'face']) if (o[k] != null) dev[k] = o[k];
     if (prev[d.id]) dev.st = prev[d.id].st;
     return dev;
   });
+  // v0.14: Lampengruppen als eigene (virtuelle) Geräte
+  for (const g of S.groups || []) {
+    const mem = (g.members || []).filter(id => DEV.some(d => d.id === id && d.type === 'light'));
+    DEV.push({ id: g.id, type: 'group', name: g.name, room: g.room || (DEV.find(d => d.id === mem[0])?.room) || 'wohnen', members: mem, collapse: g.collapse !== false,
+      brand: 'Philips Hue', model: mem.length + ' Lampen', x: 0, y: 0, hidden: mem.length < 2, color: true, st: prev[g.id] ? prev[g.id].st : { on: false, bri: 70, color: '#ffe0b5' } });
+  }
   BY = Object.fromEntries(DEV.map(d => [d.id, d]));
+  for (const d of DEV) d._grp = null;
+  for (const g of DEV) if (g.type === 'group' && !g.hidden && g.collapse) for (const id of g.members) if (BY[id] && !BY[id]._grp) BY[id]._grp = g.id;
+  groupSync();
+}
+function groupSync() {
+  for (const g of DEV) {
+    if (g.type !== 'group') continue;
+    const m = g.members.map(id => BY[id]).filter(Boolean); if (!m.length) continue;
+    const vis = m.filter(d => !d.hidden), L = vis.length ? vis : m;
+    g.x = L.reduce((a, d) => a + d.x, 0) / L.length; g.y = L.reduce((a, d) => a + d.y, 0) / L.length;
+    const on = m.filter(d => d.st.on), r = on[0] || m[0];
+    g.color = m.some(d => d.color);
+    Object.assign(g.st, { on: on.length > 0, n: on.length, total: m.length, bri: on.length ? Math.round(on.reduce((a, d) => a + d.st.bri, 0) / on.length) : r.st.bri,
+      color: r.st.color, ct: r.st.ct, fx: m.every(d => (d.st.fx || '') === (r.st.fx || '')) ? r.st.fx || '' : '', sync: m.some(d => d.st.sync) });
+  }
 }
 const SOL = () => DEV.find(d => d.type === 'solar');
 buildDevices();
@@ -369,6 +507,8 @@ function isOn(d) {
     case 'tv': return !!s.on;
     case 'meter': return (s.w || 0) > 5;
     case 'coffee': return s.state === 'brew';
+    case 'group': return !!s.on;
+    case 'syncbox': return !!s.sync;
   }
 }
 const satEnabled = d => { const p = BY[d.parent]; return !!p && (d.role === 'sub' ? p.st.sub !== false : p.st.surround !== false); };
@@ -381,7 +521,7 @@ function coverText(s) {
 function valText(d) {
   const s = d.st;
   switch (d.type) {
-    case 'light': return s.on ? `An · ${s.bri} %${s.fx ? ' · ' + FXN[s.fx] : ''}` : 'Aus';
+    case 'light': return s.sync ? 'Hue Sync' : s.on ? `An · ${s.bri} %${s.fx ? ' · ' + FXN[s.fx] : ''}` : 'Aus';
     case 'switch': return s.on ? 'An' : 'Aus';
     case 'plug': return d.measure ? `Misst · ${fmtW(s.w)}` : s.on ? `An · ${fmtW(s.w)}` : 'Aus';
     case 'cover': return coverText(s);
@@ -395,13 +535,17 @@ function valText(d) {
     case 'tv': return s.on ? (s.app ? '▶ ' + s.app : 'An') : 'Aus';
     case 'meter': return fmtW(s.w || 0) + ' · heute ' + fmt1(s.today || 0) + ' kWh';
     case 'coffee': return coffeeText(d);
+    case 'group': return s.sync ? 'Hue Sync läuft' : !s.on ? `Aus · ${s.total} Lampen` : s.n < s.total ? `${s.n} von ${s.total} an · ${s.bri} %` : `Alle an · ${s.bri} %`;
+    case 'syncbox': return s.sync ? `Sync läuft · ${SYNC_MODE[s.mode]} · ${SYNC_INT[s.intensity]}` : 'Sync aus' + ` · HDMI ${s.input} (${(S.syncInputs || [])[s.input - 1] || '–'})`;
     case 'speaker': { const t = trackOf(s); return (s.playing ? '▶ ' + t[0] : 'Pausiert') + ' · ' + (s.muted ? 'stumm' : s.vol + ' %') + (s.group ? ' · Gruppe' : ''); }
   }
 }
 function badgeText(d) {
   const s = d.st;
   switch (d.type) {
-    case 'light': return s.on ? s.bri + '%' : '';
+    case 'light': return s.sync ? 'Sync' : s.on ? s.bri + '%' : '';
+    case 'group': return s.sync ? 'Sync' : s.on ? (s.n < s.total ? s.n + '/' + s.total : s.bri + '%') : '';
+    case 'syncbox': return s.sync ? 'Sync' : '';
     case 'plug': return s.on ? fmtW(s.w) : '';
     case 'cover': return Math.round(s.pos) + '%';
     case 'thermostat': return fmt1(s.cur) + '°';
@@ -586,6 +730,12 @@ function simTick() {
 function setDev(id, patch, quiet) {
   const d = BY[id]; if (!d) return;
   if (REPLAY.on) { toast('Rückblick läuft – Steuern ist pausiert'); return; }
+  if (d.type === 'group') { // Gruppe: an alle Lampen weitergeben
+    const was = valText(d); patch = Object.assign({}, patch);
+    for (const id of d.members) if (BY[id] && !BY[id].st.sync) setDev(id, patch, true);
+    groupSync(); if (!quiet && was !== valText(d)) log('switch', 'bulbs', `${d.name} (${roomName(d.room)}) · ${valText(d)}`);
+    sim.cons = consumption(); refresh(); return;
+  }
   if (d.type === 'plug' && d.measure && 'on' in patch) { // „Nur messen“: Schalten gesperrt
     if (patch.on === false && !quiet) toast(`${d.name}: nur messen – Schalten gesperrt`);
     patch = Object.assign({}, patch); delete patch.on; if (!Object.keys(patch).length) { refresh(); return; }
@@ -627,6 +777,7 @@ function startCover() {
 function applyAct(d, a) {
   if (!a) return;
   const [k, v] = a.split(':');
+  if (d.type === 'syncbox') { if (k === 'sync') return syncSet(d, v === 'on', true); if (k === 'mode') return setDev(d.id, { mode: v }, true); return; }
   if (d.type === 'coffee') { if (k === 'brew') return coffeeBrew(d, S.coffee.fav, S.coffee.favStrength, S.coffee.favMl, false, true); return setDev(d.id, k === 'off' ? { on: false, state: 'off' } : { on: true, state: d.st.state === 'off' ? 'ready' : d.st.state }, true); }
   if (k === 'app') return setDev(d.id, { on: true, app: v }, true);
   if (k === 'play') return setDev(d.id, { playing: true }, true);
@@ -1002,6 +1153,7 @@ const fxNoise = (t, ph) => (Math.sin(t * 2.1 + ph) + Math.sin(t * 5.3 + ph * 1.7
 function fxLight(d) {
   if (d.type === 'tv') { const t = performance.now() / 1000, n = fxNoise(t * 2.6, d.x); return { bri: 0.32 + 0.12 * n, c: T.lamp(mixC([110, 150, 255], [235, 240, 255], 0.5 + 0.5 * fxNoise(t * 1.3, d.y))), r: 1.7 }; }
   if (d.type !== 'light') return { bri: 0.9, c: T.lamp(hex('#fff0d8')) };
+  if (d.st.sync) { const sb = DEV.find(x => x.type === 'syncbox' && (x.lights || []).includes(d.id)); const i = sb ? sb.lights.indexOf(d.id) : 0; const c = syncCol(sb, i, performance.now() / 1000); return { bri: c.bri, c: T.lamp(c.c) }; }
   let bri = d.st.bri / 100, c = hex(d.st.color || '#ffe0b5');
   const fx = d.st.fx; if (!fx) return { bri, c: T.lamp(c) };
   const t = performance.now() / 1000, ph = (d.x * 7.3 + d.y * 3.1) % 6.28, n = fxNoise(t, ph);
@@ -1117,7 +1269,7 @@ function gridLines(rm, step, col, a, dirs = 'xy') {
 }
 
 function render() {
-  dirty = false;
+  dirty = false; groupSync();
   FOCUS = PV.room && !editMode && ROOMS[PV.room] ? PV.room : null;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const [st, sb] = skyColors();
@@ -1246,7 +1398,8 @@ function render() {
     for (const c of chunkBox(g.tv)) items.push({ b: c, o: null, d: Math.max(dk(c), onTop(c) + 0.001), tv: d });
   }
   items.sort((a, b) => a.d - b.d);
-  for (const it of items) { drawBox(it.b, L, it.o); if (it.tv) tvScreen(it.tv, it.b, L); }
+  const glowed = new Set();
+  for (const it of items) { if (it.tv && !glowed.has(it.tv.id)) { glowed.add(it.tv.id); if (syncGlow(it.tv, tnow)) anim = true; } drawBox(it.b, L, it.o); if (it.tv) tvScreen(it.tv, it.b, L); }
   if (drawContacts(tnow)) anim = true;
   if (editMode) for (const d of DEV) if (d.type === 'tv' && !d.hidden) { // Richtungspfeil vor dem Bildschirm
     const n = FACE_N[tvFace(d)], px = -n[1], py = n[0], g = tvGeom(d), w = Math.min(0.45, g.tv.tvw / 3), x0 = d.x + n[0] * 0.25, y0 = d.y + n[1] * 0.25, hx = x0 + n[0] * 0.45, hy = y0 + n[1] * 0.45;
@@ -1285,7 +1438,7 @@ function buildOverlay() {
   }
   for (const d of DEV) {
     const el = document.createElement('div');
-    el.className = `badge ${d.type}`; el.dataset.id = d.id;
+    el.className = `badge ${d.type}${d.type === 'group' ? ' light' : ''}`; el.dataset.id = d.id;
     el.innerHTML = `<div class="dot">${ic(devIcon(d))}</div><div class="val"></div>`;
     overlay.appendChild(el); d._el = el;
     if (d.type === 'tv') { const b = document.createElement('button'); b.className = 'tvrot'; b.innerHTML = ic('rotR'); b.setAttribute('aria-label', 'Fernseher drehen'); b.onclick = e => { e.stopPropagation(); rotateTv(d.id); }; overlay.appendChild(b); d._rot = b; }
@@ -1305,7 +1458,7 @@ function placeOverlay() {
   }
   for (const d of DEV) {
     const el = d._el; if (!el) continue;
-    el.classList.toggle('hidden', d.hidden);
+    el.classList.toggle('hidden', d.hidden || (!editMode && !!d._grp) || (editMode && d.type === 'group') || (!editMode && d.type === 'syncbox' && (d.lights || []).some(id => BY[id] && BY[id]._grp)));
     el.classList.toggle('gone', !badgeVis(d));
     const z = badgeZ(d);
     const [x, y] = proj(d.x, d.y, z);
@@ -1324,7 +1477,7 @@ function updateBadges() {
     if (d._wasOn === false && on && (S.style === 'cyber' || S.style === 'matrix')) { el.classList.remove('ignite'); void el.offsetWidth; el.classList.add('ignite'); clearTimeout(d._ig); d._ig = setTimeout(() => el.classList.remove('ignite'), 750); }
     d._wasOn = on;
     el.classList.toggle('on', on);
-    if (d.type === 'light') { el.style.setProperty('--lc', d.st.color); el.dataset.fx = d.st.on && d.st.fx || ''; }
+    if (d.type === 'light' || d.type === 'group') { el.style.setProperty('--lc', d.st.sync ? syncCol(null, 0, performance.now() / 1000).hex : d.st.color); el.dataset.fx = d.st.on && !d.st.sync && d.st.fx || ''; }
     if (d.type === 'cover') el.style.setProperty('--cp', (100 - d.st.pos) + '%');
     const v = el.lastChild, t = badgeText(d);
     if (v.textContent !== t) v.textContent = t;
@@ -1401,7 +1554,7 @@ wrap.addEventListener('pointerdown', e => {
   if (ptrs.size === 1) {
     const bid = e.target.closest('.badge')?.dataset.id;
     G = { sx: e.clientX, sy: e.clientY, ox: view.ox, oy: view.oy, moved: false, t: Date.now(), bid, long: false };
-    if (!editMode && !REPLAY.on && bid && (BY[bid]?.type === 'light' || BY[bid]?.type === 'cover')) { const d = BY[bid]; G.adj = { id: bid, v0: d.type === 'light' ? (d.st.on ? d.st.bri : 0) : Math.round(d.st.pos) }; }
+    if (!editMode && !REPLAY.on && bid && (BY[bid]?.type === 'light' || BY[bid]?.type === 'group' || BY[bid]?.type === 'cover') && !BY[bid].st.sync) { const d = BY[bid]; G.adj = { id: bid, v0: d.type !== 'cover' ? (d.st.on ? d.st.bri : 0) : Math.round(d.st.pos) }; }
     if (editMode && bid) {
       const d = BY[bid], rect = wrap.getBoundingClientRect(), p = proj(d.x, d.y, badgeZ(d));
       G.drag = { id: bid, dx: e.clientX - rect.left - p[0], dy: e.clientY - rect.top - p[1] };
@@ -1523,7 +1676,7 @@ function onTap(g) {
   if (g.bid) {
     const d = BY[g.bid];
     if (d.type === 'camera') { camPop(camPopId === d.id ? null : d.id); return; }
-    if (['light', 'switch', 'plug', 'cover', 'speaker'].includes(d.type)) toggleDev(d); else openDevice(d);
+    if (['light', 'switch', 'plug', 'cover', 'speaker'].includes(d.type) && !d.st.sync) toggleDev(d); else openDevice(d);
     return;
   }
   if (camPopId) { camPop(null); return; }
@@ -1573,15 +1726,15 @@ function demoDay() { // erfundener Tagesablauf für die Demo: gestern und heute,
   const out = [];
   for (const back of [1, 0]) {
   const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() - back); const T = (h, m) => d0.getTime() + (h * 60 + m) * 60000;
-  const ev = [[6, 40, 's_bad', { on: true }], [6, 41, 'm_bad', { motion: true }], [6, 42, 'm_bad', { motion: false }], [6, 45, 'sp_bad', { playing: true }], [6, 50, 'l_ess', { on: true, bri: 80 }],
+  const ev = [[6, 40, 's_bad', { on: true }], [6, 41, 'm_bad', { motion: true }], [6, 42, 'm_bad', { motion: false }], [6, 45, 'sp_bad', { playing: true }], [6, 50, 'g_ess', { on: true, bri: 80 }],
     [6, 55, 'm_diele', { motion: true }], [6, 56, 'm_diele', { motion: false }], [7, 15, 's_bad', { on: false }], [7, 16, 'sp_bad', { playing: false }], [7, 20, 'c_wz', { pos: 100 }], [7, 25, 'c_kind', { pos: 100 }],
-    [7, 35, 'p_kaffee', { w: 1250 }], [7, 37, 'p_kaffee', { w: 3 }], [7, 50, 'l_ess', { on: false }], [8, 5, 'm_diele', { motion: true }], [8, 6, 'm_diele', { motion: false }], [8, 10, 'k_tuer', { open: true }], [8, 11, 'k_tuer', { open: false }],
+    [7, 35, 'p_kaffee', { w: 1250 }], [7, 37, 'p_kaffee', { w: 3 }], [7, 50, 'g_ess', { on: false }], [8, 5, 'm_diele', { motion: true }], [8, 6, 'm_diele', { motion: false }], [8, 10, 'k_tuer', { open: true }], [8, 11, 'k_tuer', { open: false }],
     [8, 30, 'c_sz', { pos: 100 }], [9, 0, 'p_wm', { w: 1950 }], [9, 12, 'p_wm', { w: 260 }], [10, 15, 'p_wm', { w: 2 }], [12, 30, 'k_terr', { open: true }], [12, 50, 'k_terr', { open: false }], [13, 0, 'pr_hwr', { occ: true }], [13, 6, 'pr_hwr', { occ: false }],
     [16, 40, 'k_tuer', { open: true }], [16, 41, 'k_tuer', { open: false }], [16, 42, 'm_diele', { motion: true }], [16, 43, 'm_diele', { motion: false }], [16, 50, 'l_steh', { on: true, bri: 60 }], [17, 30, 'sp_kind', { playing: true }], [18, 20, 'sp_kind', { playing: false }],
     [18, 30, 's_kueche', { on: true }], [19, 10, 's_kueche', { on: false }], [19, 15, 'p_spuel', { w: 1950 }], [19, 30, 'p_spuel', { w: 50 }], [20, 0, 'tv_wz', { on: true, app: 'Netflix' }], [20, 0, 'sp_wz', { playing: true }], [20, 2, 'l_wz', { on: true, bri: 30 }],
     [20, 5, 'c_wz', { pos: 0 }], [20, 10, 'c_kind', { pos: 0 }], [20, 20, 'p_spuel', { w: 1800 }], [20, 45, 'p_spuel', { w: 1 }], [21, 0, 'c_sz', { pos: 0 }], [22, 40, 'tv_wz', { on: false, app: '' }], [22, 40, 'sp_wz', { playing: false }],
     [22, 42, 'l_wz', { on: false }], [22, 43, 'l_steh', { on: false }], [22, 45, 'l_sz', { on: true, bri: 40 }], [23, 5, 'l_sz', { on: false }], [23, 6, 'l_nacht', { on: true, bri: 20 }], [23, 20, 'l_nacht', { on: false }]];
-  for (const [h, m, id, p] of ev) if (BY[id] && T(h, m) <= Date.now()) out.push({ t: T(h, m), id, p });
+  for (const [h, m, id, p] of ev) for (const i of BY[id]?.type === 'group' ? BY[id].members : [id]) if (BY[i] && T(h, m) <= Date.now()) out.push({ t: T(h, m), id: i, p });
   }
   DEMO_C = { k: key, v: out }; return out;
 }
@@ -1729,12 +1882,12 @@ function adjBubble(d, txt) {
 }
 function adjustDrag(g, dy) {
   const d = BY[g.adj.id], v = adjVal(g, dy); g.adj.v = v; PV.last = Date.now();
-  if (d.type === 'light') { if (v <= 0) setDev(d.id, { on: false }, true); else setDev(d.id, { on: true, bri: Math.max(1, v) }, true); adjBubble(d, v <= 0 ? 'Aus' : v + ' %'); }
+  if (d.type === 'light' || d.type === 'group') { if (v <= 0) setDev(d.id, { on: false }, true); else setDev(d.id, { on: true, bri: Math.max(1, v) }, true); adjBubble(d, v <= 0 ? 'Aus' : v + ' %'); }
   else { d.st.target = v; d.st.pos = v; refresh(); adjBubble(d, v >= 100 ? 'Offen' : v <= 0 ? 'Zu' : v + ' % offen'); }
 }
 function adjustEnd(g) {
   const d = BY[g.adj.id], v = g.adj.v ?? g.adj.v0; adjBubble(null);
-  if (d.type === 'light') { const was = d.st.on; d.st.on = !was; setDev(d.id, v <= 0 ? { on: false } : { on: true, bri: Math.max(1, v) }); }
+  if (d.type === 'light' || d.type === 'group') { if (d.type === 'light') d.st.on = !d.st.on; setDev(d.id, v <= 0 ? { on: false } : { on: true, bri: Math.max(1, v) }); }
   else { d.st.target = -1; setDev(d.id, { pos: v }); }
 }
 
@@ -2244,7 +2397,7 @@ function shead(icn, title, sub) {
   return `<div class="shead"><div class="bigic">${ic(icn)}</div><div class="t"><b>${esc(title)}</b><span>${esc(sub)}</span></div><button class="x">${ic('x')}</button></div>`;
 }
 function devRow(d) {
-  const tog = ['light', 'switch', 'plug'].includes(d.type) && !d.measure;
+  const tog = ['light', 'switch', 'plug', 'group'].includes(d.type) && !d.measure && !d.st.sync;
   return `<div class="row" data-dev="${d.id}">
     <div class="ricon ${d.type}" data-ric="${d.id}">${ic(devIcon(d))}</div>
     <div class="rtxt"><b>${esc(d.name)}</b><span data-val="${d.id}"></span></div>
@@ -2299,15 +2452,18 @@ function openDevice(d) {
   if (!d) return;
   if (d.type === 'satellite') { if (BY[d.parent]) return openDevice(BY[d.parent]); }
   if (d.type === 'coffee') return openCoffee(d);
+  if (d.type === 'syncbox') return openSync(d);
+  if (d.type === 'group' && !d._full) return openGroup(d);
+  if (d.type === 'light' && d.st.sync) { const sb = DEV.find(x => x.type === 'syncbox' && (x.lights || []).includes(d.id)); if (sb) return openSync(sb); }
   if (RUN[d.id]?.state === 'done') { RUN[d.id].state = 'idle'; dirty = true; }
   const sub = `${roomName(d.room)} · ${d.brand}${d.model ? ' ' + d.model : ''}`;
   let h = shead(devIcon(d), d.name, sub), mount, upd;
   const s = d.st;
   if (d.type === 'plug' && d.measure) h += `<div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><span class="lockpill">${ic('lock')} Nur messen</span></div><div class="sub" style="margin-top:6px">Schalten ist gesperrt – die Steckdose bleibt immer an und wird bei „Alles aus“ und Schnellaktionen übersprungen. Ändern unter Verwaltung → Geräte.</div></div>`;
-  else if (d.type === 'light' || d.type === 'switch' || d.type === 'plug') {
+  else if (d.type === 'light' || d.type === 'group' || d.type === 'switch' || d.type === 'plug') {
     h += `<div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><label class="tog"><input type="checkbox" data-tog="${d.id}"><span></span></label></div></div>`;
   }
-  if (d.type === 'light') {
+  if (d.type === 'light' || d.type === 'group') {
     h += `<div class="ctl"><div class="lbl">Helligkeit <b id="briL">${s.bri} %</b></div>${slider('bri', s.bri, 1, 100)}</div>`;
     if (d.color) h += `<div class="ctl"><div class="lbl">Farbe <b id="colL"></b></div><div class="cwrap"><div class="cwheel" id="cw"><i id="cwm"></i></div></div></div>`;
     h += `<div class="ctl"><div class="lbl">Weißton <b id="ctL"></b></div><input type="range" class="ctr" id="ctk" min="2200" max="6500" step="50" value="${s.ct || 2700}"><div class="lbl sub" style="margin-top:4px"><span>warm</span><span>kalt</span></div></div>`;
@@ -2484,6 +2640,7 @@ function openDevice(d) {
   if (d.type === 'tv') {
     const key = (k, label, cls = '') => `<button class="rk ${cls}" data-rk="${k}">${label}</button>`;
     h += `<div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><label class="tog"><input type="checkbox" id="tvOn"><span></span></label></div></div>
+      ${DEV.some(x => x.type === 'syncbox' && x.tv === d.id) ? `<div class="ctl"><div class="ctlrow"><b>${ic('sync')} Hue Sync <span class="sub" id="tvSyncL"></span></b><label class="tog"><input type="checkbox" id="tvSync"><span></span></label></div></div>` : ''}
       <div class="remote">
         <div class="rpad">${key('up', '▲', 'u')}${key('left', '◀', 'l')}${key('ok', 'OK', 'ok')}${key('right', '▶', 'r')}${key('down', '▼', 'd')}</div>
         <div class="rrow">${key('back', ic('chevL') + 'Zurück')}${key('home', ic('home') + 'Start')}${key('play', ic('play') + ic('pause'))}</div>
@@ -2493,10 +2650,11 @@ function openDevice(d) {
       <div class="sub" style="margin-top:8px">Demo – mit Home Assistant werden die Tasten an den Fire TV Stick gesendet.</div>`;
     mount = r => {
       $('#tvOn', r).onchange = e => setDev(d.id, e.target.checked ? { on: true } : { on: false, app: '' });
+      const ts = $('#tvSync', r); if (ts) ts.onchange = e => { const sb = DEV.find(x => x.type === 'syncbox' && x.tv === d.id); if (sb) syncSet(sb, e.target.checked); };
       r.querySelectorAll('[data-app]').forEach(b => b.onclick = () => setDev(d.id, { on: true, app: b.dataset.app }));
       r.querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { if (!d.st.on) setDev(d.id, { on: true }); if (b.dataset.rk === 'home') setDev(d.id, { app: '' }); b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 160); });
     };
-    upd = () => { $('#tvOn').checked = !!d.st.on; $$('[data-app]').forEach(b => b.classList.toggle('on', d.st.app === b.dataset.app)); };
+    upd = () => { $('#tvOn').checked = !!d.st.on; const sb = DEV.find(x => x.type === 'syncbox' && x.tv === d.id); if (sb && $('#tvSync')) { $('#tvSync').checked = !!sb.st.sync; $('#tvSyncL').textContent = sb.st.sync ? '· ' + SYNC_MODE[sb.st.mode] : ''; } $$('[data-app]').forEach(b => b.classList.toggle('on', d.st.app === b.dataset.app)); };
   }
   if (d.type === 'meter') {
     h += `<div class="stats"><div class="stat"><span>Leistung jetzt</span><b id="mw"></b></div><div class="stat"><span>Heute</span><b id="mtd"></b></div></div><div class="sub">Demo – echte Werte kommen über Home Assistant.</div>`;
@@ -2644,6 +2802,8 @@ const ACT_OPTS = {
   light: [['', '— nicht ändern'], ['off', 'Aus'], ['on:100', 'An 100 %'], ['on:60', 'An 60 %'], ['on:30', 'An 30 %'], ['on:10', 'An 10 %']],
   switch: [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus']],
   plug: [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus']],
+  get group() { return ACT_OPTS.light; },
+  syncbox: [['', '— nicht ändern'], ['sync:on', 'Sync starten'], ['sync:off', 'Sync stoppen'], ['mode:video', 'Modus Video'], ['mode:music', 'Modus Musik'], ['mode:game', 'Modus Spiel']],
   get coffee() { return [['', '— nicht ändern'], ['brew:fav', 'Favorit brühen (' + (COFFEE_DRINKS.find(x => x[0] === S.coffee.fav) || [, 'Cappuccino'])[1] + ')'], ['on', 'Einschalten'], ['off', 'Ausschalten']]; },
   cover: [['', '— nicht ändern'], ['pos:100', 'Auf'], ['pos:75', '75 % offen'], ['pos:50', '50 % offen'], ['pos:25', '25 % offen'], ['pos:0', 'Zu']],
   thermostat: [['', '— nicht ändern'], ['target:18', '18 °C'], ['target:19', '19 °C'], ['target:20', '20 °C'], ['target:21', '21 °C'], ['target:22', '22 °C'], ['target:23', '23 °C'], ['mode:off', 'Heizung aus']],
@@ -2673,7 +2833,7 @@ function renderAdmin() {
   <div class="card">${S.quick.map((q, i) => `<div class="row" data-qe="${i}"><div class="ricon">${ic(q.icon)}</div><div class="rtxt"><b>${esc(q.name)}</b><span>${Object.values(q.acts || {}).filter(Boolean).length} Geräte</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
     <div class="row" id="qNew"><div class="ricon">${ic('plus')}</div><div class="rtxt"><b>Neue Schnellaktion</b></div></div></div>
   <div class="sectiontitle">Geräte</div>
-  <div class="card">${DEV.map(d => `<div class="row" data-de="${d.id}"><div class="ricon">${ic(devIcon(d))}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)} · ${d.brand}${d.hidden ? ' · ausgeblendet' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
+  <div class="card">${DEV.filter(d => d.type !== 'group').map(d => `<div class="row" data-de="${d.id}"><div class="ricon">${ic(devIcon(d))}</div><div class="rtxt"><b>${esc(d.name)}</b><span>${roomName(d.room)} · ${d.brand}${d.hidden ? ' · ausgeblendet' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
     <div class="row" id="dNew"><div class="ricon">${ic('plus')}</div><div class="rtxt"><b>Gerät hinzufügen</b></div></div>
     <div class="row" id="dEditPlan"><div class="ricon">${ic('pencil')}</div><div class="rtxt"><b>Im Grundriss verschieben</b><span>Bearbeiten-Modus öffnen</span></div></div></div>
   <div class="sectiontitle">Grundriss</div>
@@ -2739,12 +2899,12 @@ function renderAdmin() {
 }
 function editQuick(i) {
   const q = S.quick[i];
-  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv', 'coffee'];
+  const groups = ['group', 'light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv', 'coffee', 'syncbox'];
   let h = shead(q.icon, 'Schnellaktion', 'Was soll geschaltet werden?');
   h += `<div class="card"><div class="field"><label>Name</label><input type="text" id="qName" value="${esc(q.name)}"></div>
     <div class="field"><label>Symbol</label><select id="qIcon">${opt(QA_ICONS, q.icon)}</select></div></div>`;
   for (const g of groups) {
-    const devs = DEV.filter(d => d.type === g && !d.measure); if (!devs.length) continue;
+    const devs = DEV.filter(d => d.type === g && !d.measure && !(g === 'group' && d.hidden)); if (!devs.length) continue;
     h += `<div class="sectiontitle">${TYPE_NAME[g]}${g === 'light' ? ' (Hue)' : ''}</div><div class="card">${devs.map(d => `<div class="field"><label>${esc(d.name)} <span class="sub">· ${roomName(d.room)}</span></label><select data-act="${d.id}">${opt(ACT_OPTS[g], q.acts?.[d.id] || '')}</select></div>`).join('')}</div>`;
   }
   h += `<div class="btnrow" style="margin-top:6px"><button class="btn primary" id="qTest">Jetzt ausführen</button><button class="btn danger" id="qDel">Löschen</button></div>`;
@@ -2801,6 +2961,8 @@ function editDevice(id) {
       ${d.type === 'contact' ? `<div class="field"><label>Gehört zu</label><select id="dLink">${opt([['', '— nichts'], ...WINDOWS().map(w => ['w:' + w[0], w[1]]), ...FLOOR.doors.map((x, i) => ['d:' + i, doorName(i)])], d.door != null ? 'd:' + d.door : d.window ? 'w:' + d.window : '')}</select></div>` : ''}
       ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
       ${d.type === 'plug' ? `<div class="field"><label>Nur messen<br><span class="sub">Schalten gesperrt, nie bei „Alles aus“</span></label><label class="tog"><input type="checkbox" id="dMeas" ${d.measure ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${d.type === 'syncbox' ? `<div class="field"><label>Fernseher</label><select id="dSbTv">${opt([['', '— keiner'], ...DEV.filter(x => x.type === 'tv').map(x => [x.id, x.name + ' · ' + roomName(x.room)])], d.tv || '')}</select></div>
+        <div class="sub" style="padding:8px 16px 2px">Sync-Lampen</div>${DEV.filter(x => x.type === 'light').map(x => `<label class="check"><input type="checkbox" data-sbl="${x.id}" ${(d.lights || []).includes(x.id) ? 'checked' : ''}>${ic('bulb')}<span>${esc(x.name)} · ${roomName(x.room)}</span></label>`).join('')}` : ''}
       ${d.type === 'coffee' ? `<div class="field"><label>Mess-Steckdose</label><select id="dPlug">${opt([['', '— keine'], ...DEV.filter(x => x.type === 'plug').map(x => [x.id, x.name + ' · ' + roomName(x.room)])], d.plug || '')}</select></div>` : ''}
       <div class="field"><label>Im Grundriss anzeigen</label><label class="tog"><input type="checkbox" id="dShow" ${d.hidden ? '' : 'checked'}><span></span></label></div>
     </div>
@@ -2820,6 +2982,8 @@ function editDevice(id) {
     const w = $('#dWin', r); if (w) w.onchange = e => { o().window = e.target.value || null; saveSettings(); rebuild(); };
     $('#dShow', r).onchange = e => { o().hidden = !e.target.checked; saveSettings(); rebuild(); };
     const ms = $('#dMeas', r); if (ms) ms.onchange = e => { o().measure = e.target.checked; if (e.target.checked) { BY[id].st.on = true; for (const q of S.quick) if (q.acts) delete q.acts[id]; } saveSettings(); rebuild(); };
+    const sbt = $('#dSbTv', r); if (sbt) sbt.onchange = e => { o().tv = e.target.value; saveSettings(); rebuild(); };
+    r.querySelectorAll('[data-sbl]').forEach(c => c.onchange = () => { if (BY[id].st.sync) syncSet(BY[id], false, true); o().lights = [...r.querySelectorAll('[data-sbl]')].filter(x => x.checked).map(x => x.dataset.sbl); saveSettings(); rebuild(); });
     const pl = $('#dPlug', r); if (pl) pl.onchange = e => { o().plug = e.target.value; saveSettings(); rebuild(); };
     $('#dPlace', r).onclick = () => startEdit(id);
     $('#dDel', r).onclick = () => deleteDevice(id);
@@ -2908,7 +3072,7 @@ function refresh() {
   if (refQ) return; refQ = true;
   requestAnimationFrame(() => {
     refQ = false;
-    renderHeader(); renderChips(); updateBadges();
+    groupSync(); renderHeader(); renderChips(); updateBadges();
     if (sheetUpdate) sheetUpdate();
     if (curTab === 'v-rooms') updateValues($('#roomsList'));
     if (curTab === 'v-energy') updateEnergy();
@@ -3158,8 +3322,8 @@ const CAT = {
 const TILE_TYPES = [
   ['light', 'Licht'], ['speaker', 'Lautsprecher'], ['plug', 'Steckdosen'], ['cover', 'Rollos'], ['heat', 'Heizung'], ['sensor', 'Sensoren'],
   ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum'], ['calendar', 'Kalender'],
-  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['power', 'Stromkosten'], ['host', 'HA-Rechner'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause'], ['coffee', 'Kaffee']];
-const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', power: 'euro', host: 'server', cam: 'camera', people: 'users', coffee: 'coffee' };
+  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['power', 'Stromkosten'], ['host', 'HA-Rechner'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause'], ['coffee', 'Kaffee'], ['sync', 'Hue Sync']];
+const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', power: 'euro', host: 'server', cam: 'camera', people: 'users', coffee: 'coffee', sync: 'sync' };
 const short = n => String(n || '').replace(/^(S\+U|S|U)\s+/, '').replace(/\s*\(Berlin\)$/, '');
 const tileName = t => t.title || (CAT[t.type] ? CAT[t.type].name + (t.room ? ' · ' + roomName(t.room) : '') : (TILE_TYPES.find(x => x[0] === t.type) || [, ''])[1]);
 const catDevs = (cat, room) => DEV.filter(d => CAT[cat].types.includes(d.type) && !d.hidden && (!room || d.room === room));
@@ -3407,6 +3571,7 @@ function tileTap(t) {
   if (t.type === 'sun') return openSun();
   if (t.type === 'waste') return openWaste();
   if (t.type === 'power') return openPower();
+  if (t.type === 'sync') { const d = DEV.find(x => x.type === 'syncbox'); return d ? openSync(d) : toast('Keine Sync Box angelegt'); }
   if (t.type === 'coffee') { const d = DEV.find(x => x.type === 'coffee'); return d ? openCoffee(d) : toast('Kein Kaffeevollautomat angelegt'); }
   if (t.type === 'host') return openHost();
   if (t.type === 'cam') { const d = BY[t.dev] || DEV.find(x => x.type === 'camera'); return d ? openDevice(d) : openTileConfig(t); }
@@ -3759,7 +3924,7 @@ function openCalendar(keep) {
 }
 function trigEditor(id, tr) {
   tr = tr || {};
-  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv', 'coffee'];
+  const groups = ['group', 'light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv', 'coffee', 'syncbox'];
   return `<div class="field"><label>Schnellaktion</label><select data-tq="${id}">${opt([['', '— keine'], ...S.quick.map(q => [q.id, q.name])], tr.q || '')}</select></div>
     <details class="trdev"><summary>Einzelne Geräte (${Object.keys(tr.acts || {}).length})</summary>
     ${groups.map(g => { const ds = DEV.filter(d => d.type === g && !d.measure); return ds.length ? `<div class="sectiontitle">${TYPE_NAME[g]}</div>` + ds.map(d => `<div class="field"><label>${esc(d.name)} <span class="sub">· ${roomName(d.room)}</span></label><select data-ta="${id}" data-dev="${d.id}">${opt(ACT_OPTS[g], tr.acts?.[d.id] || '')}</select></div>`).join('') : ''; }).join('')}</details>`;
@@ -3986,6 +4151,11 @@ function binSvg(k, open) {
 const listRows = rows => `<div class="tl">${rows.map(([a, b, c]) => `<div class="tlr${c ? ' ' + c : ''}"><b>${a}</b><span>${b}</span></div>`).join('')}</div>`;
 function tileTall(t) {
   const head = (icn, name) => `<div class="kt-h">${ic(icn)}<span>${esc(name)}</span></div>`;
+  if (t.type === 'sync') {
+    const d = DEV.find(x => x.type === 'syncbox'); if (!d) return null;
+    return { on: d.st.sync, html: head('sync', tileName(t)) + `<div class="kt-v">${d.st.sync ? 'läuft' : 'aus'}<small>${esc(SYNC_MODE[d.st.mode])} · ${esc(SYNC_INT[d.st.intensity])}</small></div>` +
+      listRows([['Eingang', esc((S.syncInputs || [])[d.st.input - 1] || 'HDMI ' + d.st.input)], ['Helligkeit', d.st.bri + ' %'], ...(d.lights || []).filter(id => BY[id]).map(id => [esc(BY[id].name), BY[id].st.sync ? 'Sync' : BY[id].st.on ? 'an' : 'aus'])]) };
+  }
   if (t.type === 'coffee') {
     const d = DEV.find(x => x.type === 'coffee'); if (!d) return null; const cs = coffeeStats();
     return { on: d.st.state === 'brew', warn: ['water', 'tray', 'milk'].includes(d.st.state), html: head('coffee', tileName(t)) + `<div class="kt-v">${esc(coffeeShort(d))}<small>${esc(coffeeText(d))}</small></div>` +
@@ -4077,6 +4247,11 @@ function tileTall(t) {
   return null;
 }
 function tileBody2(t, wide) {
+  if (t.type === 'sync') {
+    const d = DEV.find(x => x.type === 'syncbox'), head = `<div class="kt-h">${ic('sync')}<span>${esc(tileName(t))}</span></div>`;
+    if (!d) return { html: head + '<div class="kt-x">Keine Sync Box angelegt</div>' };
+    return { on: d.st.sync, html: head + `<div class="kt-v">${d.st.sync ? 'läuft' : 'aus'}<small>${d.st.sync ? SYNC_MODE[d.st.mode] + ' · ' + SYNC_INT[d.st.intensity] : 'HDMI ' + d.st.input + ' · ' + esc((S.syncInputs || [])[d.st.input - 1] || '')}</small></div>${wide ? `<div class="kt-x">${(d.lights || []).length} Lampen · Helligkeit ${d.st.bri} %</div>` : ''}` };
+  }
   if (t.type === 'coffee') {
     const d = DEV.find(x => x.type === 'coffee'), head = `<div class="kt-h">${ic('coffee')}<span>${esc(tileName(t))}</span></div>`;
     if (!d) return { html: head + '<div class="kt-x">Kein Kaffeevollautomat angelegt</div>' };
@@ -4517,6 +4692,13 @@ function adminExtra() {
     <div class="field"><label>Preisänderung ab</label><input type="date" id="pwCd"></div>
     <div class="field"><label>Neuer Preis</label><input type="number" step="0.01" id="pwCp" placeholder="ct" style="max-width:64px"><input type="number" step="0.01" id="pwCb" placeholder="€" style="max-width:64px"><button class="btn" id="pwCadd" style="flex:none;padding:8px 12px">${ic('plus')}</button></div>
     <div class="note">Die Werte oben gelten bis zur ersten Preisänderung. Ältere Zeiträume werden immer mit dem damals gültigen Preis gerechnet.</div></div>
+  <div class="sectiontitle">Lampengruppen</div><div class="card">
+    ${(S.groups || []).map((g, i) => `<div class="row" data-ge="${i}"><div class="ricon">${ic('bulbs')}</div><div class="rtxt"><b>${esc(g.name)}</b><span>${(g.members || []).length} Lampen${g.collapse !== false ? ' · ein Knopf im Grundriss' : ''}${(g.members || []).length < 2 ? ' · erst ab 2 Lampen aktiv' : ''}</span></div><span class="chev">${ic('chev')}</span></div>`).join('')}
+    <div class="row" id="gNew"><div class="ricon">${ic('plus')}</div><div class="rtxt"><b>Gruppe hinzufügen</b></div></div>
+    <div class="note">Einzelne Lampen bleiben einzeln schaltbar. Alle gemeinsam schalten sie nur über die Gruppe. Mit Home Assistant kommen deine Hue-Gruppen automatisch dazu.</div></div>
+  <div class="sectiontitle">Hue Sync Box</div><div class="card">
+    ${[0, 1, 2, 3].map(i => `<div class="field"><label>HDMI ${i + 1}</label><input type="text" id="sbIn${i}" value="${esc((S.syncInputs || [])[i] || '')}"></div>`).join('')}
+    <div class="note">Fernseher und Sync-Lampen stellst du unter Geräte → Hue Sync Box ein.</div></div>
   <div class="sectiontitle">Kaffeevollautomat</div><div class="card">
     <div class="field"><label>Favorit</label><select id="cfaFav">${opt(COFFEE_DRINKS.map(x => [x[0], x[1]]), S.coffee.fav)}</select></div>
     <div class="field"><label>Favorit-Stärke (1–5)</label>${num('cfaStr', S.coffee.favStrength || 3)}</div>
@@ -4540,6 +4722,9 @@ function bindAdminExtra(el, save) {
   const n = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(+i.value); saveSettings(); refresh(); }; };
   n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v); n('pIdle', v => S.planIdle = Math.max(0, v));
   const rz = $('#rzI', el); if (rz) { rz.oninput = () => { rz.style.setProperty('--p', (rz.value - 100) + '%'); $('#rzL', el).textContent = rz.value + ' %'; }; rz.onchange = () => { S.roomZoom = +rz.value; saveSettings(); }; } n('pHigh', v => S.plugHigh = Math.max(1, v)); n('cfaStr', v => S.coffee.favStrength = clamp(Math.round(v), 1, 5)); n('cfaMl', v => S.coffee.favMl = Math.max(0, v)); n('cfaThr', v => S.coffee.thr = Math.max(100, v));
+  el.querySelectorAll('[data-ge]').forEach(r => r.onclick = () => editGroup(+r.dataset.ge));
+  const gn = $('#gNew', el); if (gn) gn.onclick = () => { S.groups.push({ id: 'g_' + Date.now(), name: 'Neue Gruppe', room: 'wohnen', members: [], collapse: true }); saveSettings(); editGroup(S.groups.length - 1); };
+  [0, 1, 2, 3].forEach(i => { const x = $('#sbIn' + i, el); if (x) x.onchange = () => { S.syncInputs[i] = x.value.trim() || 'HDMI ' + (i + 1); saveSettings(); refresh(); }; });
   const cff = $('#cfaFav', el); if (cff) cff.onchange = e => { S.coffee.fav = e.target.value; S.coffee.favMl = 0; saveSettings(); };
   for (const r of climateRooms()) for (const k of [0, 1]) n(`ckt_${r.id}_${k}`, v => { C.temps[r.id] = C.temps[r.id] || [20, 22]; C.temps[r.id][k] = v; });
   const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
