@@ -10,18 +10,20 @@ const DEFAULTS = {
   appName: 'SmartHome',
   ortName: 'Berlin', lat: 52.52, lon: 13.405,
   style: 'modern',              // 'modern' | 'steam' (Steampunk) | 'cyber' (Cyberpunk)
-  themeMode: 'auto',            // 'auto' | 'light' | 'dark'
+  themeMode: 'auto',            // 'auto' (Anthrazit) | 'autoBlue' | 'light' | 'dark' (Anthrazit) | 'darkBlue'
+  // Kaffeevollautomat: Favorit (für „Guten Morgen“ und Schnellwahl), Brüh-Erkennung an der Mess-Steckdose ab … Watt
+  coffee: { fav: 'cappuccino', favStrength: 3, favMl: 0, thr: 800 },
   status: ['solar', 'akku', 'verbrauch', 'innen', 'warnung'],
   quick: [
     { id: 'q_morgen', name: 'Guten Morgen', icon: 'sunrise', acts: {
       c_wz: 'pos:100', c_sz: 'pos:100', c_kind: 'pos:100',
-      l_diele: 'on:60', s_kueche: 'on', p_kaffee: 'on', t_wz: 'target:22' } },
+      l_diele: 'on:60', s_kueche: 'on', t_wz: 'target:22' } },
     { id: 'q_abend', name: 'Guten Abend', icon: 'moon', acts: {
       c_wz: 'pos:0', c_sz: 'pos:0', c_kind: 'pos:0',
       l_wz: 'on:40', l_steh: 'on:60', l_ess: 'on:50', l_diele: 'on:30', s_terrasse: 'on' } },
     { id: 'q_aus', name: 'Alles aus', icon: 'power', acts: {
       l_wz: 'off', l_steh: 'off', l_ess: 'off', l_sz: 'off', l_nacht: 'off', l_kind: 'off', l_diele: 'off',
-      s_bad: 'off', s_kueche: 'off', s_terrasse: 'off', p_tv: 'off', p_kaffee: 'off', p_desk: 'off',
+      s_bad: 'off', s_kueche: 'off', s_terrasse: 'off', p_tv: 'off', p_desk: 'off',
       sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause', tv_wz: 'off', tv_sz: 'off' } },
     { id: 'q_kino', name: 'Kino', icon: 'film', acts: {
       c_wz: 'pos:0', l_wz: 'off', l_ess: 'off', l_steh: 'on:20', p_tv: 'on', sp_wz: 'play', tv_wz: 'app:Netflix' } },
@@ -180,7 +182,10 @@ const DEVICES = [
   { id: 't_wz',    type: 'thermostat', name: 'Fußbodenheizung', room: 'wohnen', x: 6.2, y: 4.5, brand: 'Refoss', model: 'Thermostat', st: { mode: 'heat', target: 22, cur: 21.4, floor: 25.8 } },
   { id: 'p_tv',    type: 'plug', name: 'Fernseher',    room: 'wohnen',   x: 8.3,  y: 4.5,  brand: 'Eightree', model: 'Steckdose', watt: 95, st: { on: false, w: 0, today: 0.31 } },
   { id: 'p_wm',    type: 'plug', name: 'Waschmaschine', room: 'hwr',     x: 8.05, y: 1.0,  brand: 'Eightree', model: 'Steckdose', watt: 0, run: 'wash', st: { on: true, w: 2, today: 0.84 } },
-  { id: 'p_kaffee', type: 'plug', name: 'Kaffeemaschine', room: 'kueche', x: 5.22, y: 5.9, brand: 'Eightree', model: 'Steckdose', watt: 3, st: { on: true, w: 3, today: 0.22 } },
+  { id: 'p_kaffee', type: 'plug', name: 'Kaffeemaschine', room: 'kueche', x: 5.22, y: 5.9, brand: 'Eightree', model: 'Steckdose', watt: 3, measure: true, st: { on: true, w: 3, today: 0.22 } },
+  // Kaffeevollautomat (Home Connect) – Strom kommt von der Mess-Steckdose p_kaffee (Modus „Nur messen“)
+  { id: 'co_kaffee', type: 'coffee', name: 'Kaffeevollautomat', room: 'kueche', x: 4.55, y: 5.45, brand: 'Siemens', model: 'EQ.9 plus connect s500', plug: 'p_kaffee',
+    st: { on: true, state: 'ready', drink: '', left: 0, total: 0, strength: 3, two: false, water: 80, tray: 20, milkN: 0 } },
   { id: 'p_spuel', type: 'plug', name: 'Geschirrspüler', room: 'kueche',  x: 3.95, y: 7.45, brand: 'Eightree', model: 'Steckdose', watt: 0, run: 'dish', st: { on: true, w: 0.5, today: 0.42 } },
   { id: 'p_desk',  type: 'plug', name: 'Schreibtisch', room: 'kind',     x: 3.3,  y: 1.0,  brand: 'Eightree', model: 'Steckdose', watt: 45, st: { on: false, w: 0, today: 0.12 } },
   { id: 'm_diele', type: 'motion', name: 'Bewegungsmelder', room: 'diele', x: 3.25, y: 3.55, brand: 'Philips Hue', model: 'Motion Sensor', st: { motion: false, last: null, temp: 20.8, lux: 38, bat: 74 } },

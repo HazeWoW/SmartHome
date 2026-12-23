@@ -1064,3 +1064,99 @@ input[type=range].ctr::-webkit-slider-thumb{background:#fff!important;box-shadow
 .tc-matrix .tprev i:nth-child(1){background:#000!important}.tc-matrix .tprev i:nth-child(2){background:#00ff41!important}.tc-matrix .tprev i:nth-child(3){background:#0b3d1a!important}
 .tc-matrix b{font-family:'Share Tech Mono',monospace}
 @media (prefers-reduced-motion:reduce){.th-matrix .top h1::after,.th-matrix .shead .t b.typing::after{animation:none}}
+
+/* ---------- v0.13: Anthrazit-Dunkelmodus (Schlicht & modern) ---------- */
+.hint{display:block;color:var(--muted);font-size:12px;margin-top:5px}
+.tmodes{margin-top:14px}.tmodes .chips{flex-wrap:wrap;margin:8px 0 0;padding:0}
+.tmodes .chip.on{background:var(--accent);color:#fff}
+html.anth{--bg:#1e2023;--surface:#2a2d31;--surface2:#33373c;--text:#e6e8eb;--muted:#969ba3;
+  --line:rgba(255,255,255,.07);--glass:rgba(42,45,49,.84);--shadow:0 8px 28px rgba(0,0,0,.5);--tabbg:#2a2d31}
+html.anth .rlabel{color:rgba(225,228,232,.5)}
+html.mute.dark .rlabel{text-shadow:0 1px 3px rgba(0,0,0,.8)}
+
+/* ---------- v0.13: Knopfleiste rechts einklappbar ---------- */
+.planctl>button{max-height:38px;transition:opacity .22s,transform .28s cubic-bezier(.3,1.4,.5,1),max-height .25s,margin .25s}
+.planctl.closed>button:not(#ctlMenu):not(.keep),.planctl>button.ctlhide{opacity:0;transform:translateX(26px) scale(.6);max-height:0;margin-top:-8px;pointer-events:none}
+#ctlMenu{position:relative}
+#ctlMenu .cdot{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--surface);opacity:0;transform:scale(.3);transition:.2s}
+#ctlMenu.dot .cdot{opacity:1;transform:none}
+#ctlMenu svg{transition:transform .25s}
+#ctlMenu.active svg{transform:rotate(90deg)}
+
+/* ---------- v0.13: Tab-Leiste bündig unten, einklappbar ---------- */
+:root{--tbc:24px;--sab:env(safe-area-inset-bottom)}
+html.gapfix #app{bottom:calc(-1 * var(--gap))}
+html.gapfix .tabbar{padding-bottom:calc(var(--sab) + 4px)}
+.view{padding-bottom:calc(var(--tbc) + var(--sab))}
+.tabbar{position:absolute;left:0;right:0;bottom:0;z-index:30;display:block;padding:0 6px calc(var(--sab) + 4px);
+  transition:transform .32s cubic-bezier(.25,1,.4,1),background-color .8s;touch-action:none}
+.tabbar .tbtns{display:flex;justify-content:space-around;padding-top:6px;transition:opacity .2s}
+.tabbar .tbtns button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:2px 0}
+.tring{display:grid;place-items:center;width:34px;height:30px;border-radius:12px;transition:background .2s,box-shadow .2s}
+.tabbar button.on .tring{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.tgrip{position:absolute;left:0;right:0;top:0;height:var(--tbc);display:flex;align-items:center;justify-content:center;gap:10px;
+  opacity:0;pointer-events:none;transition:opacity .2s}
+.tgrip .gline{width:34px;height:4px;border-radius:2px;background:var(--muted);opacity:.45}
+.tgrip .tcur{display:grid;place-items:center;color:var(--accent)}
+.tgrip .tcur svg.ic{width:17px;height:17px}
+/* eingeklappt: nur ein schmaler Streifen mit Griff und aktivem Symbol bleibt sichtbar */
+.tabbar.tb-closed{transform:translateY(calc(100% - var(--tbc) - var(--sab)))}
+.tabbar.tb-closed .tbtns{opacity:0;pointer-events:none}
+.tabbar.tb-closed .tgrip{opacity:1;pointer-events:auto}
+.tabbar.tb-closed::after{content:"";position:absolute;left:0;right:0;top:-18px;height:18px}
+.tabbar.tb-open{box-shadow:0 -10px 30px rgba(0,0,0,.18)}
+
+/* Steampunk – wie Kupferkamm: Kupferrohr mit Muffen, Messingringe, Nieten */
+.th-steam{--tabbg:#1d120a}
+.th-steam .tabbar{background:
+   radial-gradient(circle at 12px 20px,#c9a25a 0 2px,#5a3a18 2.5px,transparent 3.2px) 0 0/48px 100% repeat-x,
+   linear-gradient(180deg,#24160c,#1d120a);border-top:0;box-shadow:none;padding-top:8px}
+.th-steam .tabbar::before{content:"";position:absolute;left:0;right:0;top:-3px;height:9px;border-radius:5px;
+  background:repeating-linear-gradient(90deg,transparent 0 70px,rgba(0,0,0,.35) 70px 71px,#e0a46a 71px 73px,#8a4b22 73px 84px,rgba(0,0,0,.35) 84px 85px,transparent 85px 140px),
+   linear-gradient(180deg,#f0b47c 0,#c4733f 35%,#8a4520 75%,#5c2c13 100%);box-shadow:0 2px 4px rgba(0,0,0,.6)}
+.th-steam .tring{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle,#2c1a0d 58%,transparent 60%);
+  box-shadow:0 0 0 2px #8f6a2c,0 0 0 3px #3a240f,inset 0 0 0 1px #d8b46a}
+.th-steam .tabbar button.on .tring{background:radial-gradient(circle,#4a2c12 58%,transparent 60%);
+  box-shadow:0 0 0 2px #f3cf72,0 0 0 3px #3a240f,0 0 10px rgba(243,207,114,.45),inset 0 0 0 1px #fff0b8}
+.th-steam .tgrip .gline{background:linear-gradient(90deg,#8f6a2c,#e7c47a,#8f6a2c);opacity:.9}
+.th-steam .tgrip .tcur{color:#f3cf72}
+.th-steam .tabbar.tb-closed{padding-top:8px}
+/* Cyber */
+.th-cyber .tabbar{background:#06070a;border-top:1px solid rgba(252,238,10,.45);box-shadow:0 -1px 12px rgba(252,238,10,.12)}
+.th-cyber .tring{border-radius:3px;clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px)}
+.th-cyber .tabbar button.on .tring{background:rgba(252,238,10,.12)}
+.th-cyber .tgrip .gline{background:var(--accent);opacity:.8;box-shadow:0 0 6px var(--accent);border-radius:0}
+/* Matrix */
+.th-matrix .tabbar button.on .tring{background:rgba(0,255,65,.1);box-shadow:inset 0 0 0 1px rgba(0,255,65,.4)}
+.th-matrix .tring{border-radius:2px}
+.th-matrix .tgrip .gline{background:var(--mx);opacity:.7;box-shadow:0 0 6px var(--mx);border-radius:0}
+.th-matrix .tgrip .tcur{color:var(--mx)}
+/* Fallback-Streifen unter der Leiste immer in Leistenfarbe */
+:root{--tabbg:var(--surface)}
+html.anth{--tabbg:#2a2d31}
+.th-cyber{--tabbg:#06070a}.th-cyber.day{--tabbg:#14161c}.th-matrix{--tabbg:#000}
+
+/* ---------- v0.13: Kaffeevollautomat ---------- */
+.lockpill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:var(--muted);background:var(--surface2);padding:5px 10px;border-radius:999px}
+.lockpill svg.ic{width:14px;height:14px}
+.cfbars{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}
+.cfbars span{font-size:12px;color:var(--muted)}
+.cfbars i,.cfprog i{display:block;height:6px;border-radius:3px;background:var(--surface2);overflow:hidden;margin-top:4px}
+.cfbars em,.cfprog em{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .5s}
+.cfbars em.bad{background:var(--warn)}
+.cfprog{display:flex;align-items:center;gap:10px;margin-top:12px}.cfprog i{flex:1;margin:0;height:8px}
+.cfprog .btn{flex:none;padding:6px 12px}
+.ctl .lbl .chip{margin-left:auto;padding:4px 9px;font-size:12px}
+.cfgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:8px}
+.cfd{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:8px 9px;border-radius:12px;background:var(--surface2);text-align:left;border:1.5px solid transparent}
+.cfd b{font-size:12.5px;line-height:1.15}.cfd span{font-size:11px;color:var(--muted)}
+.cfd.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--surface2))}
+.cfstr{display:flex;gap:6px}
+.cfstr button{width:24px;height:30px;display:grid;place-items:center}
+.cfstr i{width:14px;height:19px;border-radius:50%;border:2px solid var(--muted);transform:rotate(25deg);position:relative}
+.cfstr i::after{content:"";position:absolute;left:50%;top:2px;bottom:2px;width:2px;margin-left:-1px;border-radius:1px;background:var(--muted)}
+.cfstr button.on i{background:#7b4a26;border-color:#7b4a26}.cfstr button.on i::after{background:#c9905e}
+.ctl.off{opacity:.38;pointer-events:none}
+.btn:disabled{opacity:.45}
+.th-steam .cfd.on{border-color:#e0b25c}
+.th-matrix .cfstr button.on i{background:var(--mx);border-color:var(--mx)}

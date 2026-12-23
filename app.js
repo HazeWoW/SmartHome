@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.12';
+const VERSION = '0.13';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -15,6 +15,8 @@ const hhmm = d => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-di
 
 /* ---------------- Icons ---------------- */
 const IC = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  coffee: '<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3c-.6 1 .6 2 0 3M12 3c-.6 1 .6 2 0 3"/>',
   home: '<path d="M3 11l9-8 9 8v10H3z"/><path d="M9 21v-6h6v6"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
@@ -92,9 +94,192 @@ const IC = {
   pin: '<path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24">${IC[n] || IC.star}</svg>`;
-const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact', speaker: 'speaker', satellite: 'speaker', tv: 'tv', meter: 'gauge' };
+const TYPE_IC = { light: 'bulb', switch: 'bulb', cover: 'blinds', thermostat: 'thermo', plug: 'plug', motion: 'motion', presence: 'presence', camera: 'camera', solar: 'sun', contact: 'contact', speaker: 'speaker', satellite: 'speaker', tv: 'tv', meter: 'gauge', coffee: 'coffee' };
 const devIcon = d => d.icon || (d.type === 'satellite' && d.role === 'sub' ? 'sub' : TYPE_IC[d.type]);
-const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt', speaker: 'Lautsprecher', satellite: 'Heimkino-Lautsprecher', tv: 'Fernseher (Fire TV)', meter: 'Messkreis (z. B. Shelly)' };
+/* ---------- v0.13: Knopfleiste rechts – eingeklappt, Menüknopf ---------- */
+const CTL = { open: false, timer: 0, sig: '' };
+function ctlInit() {
+  const pc = $('.planctl'); if (!pc || $('#ctlMenu')) return;
+  const m = document.createElement('button'); m.className = 'round'; m.id = 'ctlMenu'; m.setAttribute('aria-label', 'Menü');
+  m.innerHTML = ic('menu') + '<span class="cdot"></span>';
+  pc.prepend(m); pc.classList.add('closed');
+  m.onclick = e => { e.stopPropagation(); ctlSet(!CTL.open); };
+  pc.addEventListener('click', e => { const b = e.target.closest('button'); if (b && b !== m) setTimeout(() => ctlSet(false), 120); });
+  wrap.addEventListener('pointerdown', e => { if (CTL.open && !e.target.closest('.planctl')) ctlSet(false); }, true);
+  // Wisch vom rechten Rand öffnet
+  let sx = null, sy = 0;
+  wrap.addEventListener('touchstart', e => { const t = e.touches[0], r = wrap.getBoundingClientRect(); sx = t.clientX > r.right - 26 ? t.clientX : null; sy = t.clientY; }, { passive: true, capture: true });
+  wrap.addEventListener('touchmove', e => { if (sx == null) return; const t = e.touches[0]; if (sx - t.clientX > 36 && Math.abs(t.clientY - sy) < 50) { sx = null; ctlSet(true); } }, { passive: true, capture: true });
+  setInterval(ctlSync, 350); ctlSync();
+}
+function ctlSet(o) {
+  CTL.open = o; clearTimeout(CTL.timer);
+  if (o) CTL.timer = setTimeout(() => ctlSet(false), 6000);
+  CTL.sig = ''; ctlSync();
+}
+function ctlSync() {
+  const pc = $('.planctl'); if (!pc) return;
+  const keep = new Set();
+  if (REPLAY.on) keep.add('repBtn');
+  else {
+    if (editMode) ['rotL', 'rotR', 'recenter', 'editBtn'].forEach(k => keep.add(k));
+    else if (PV.room) ['rotL', 'rotR'].forEach(k => keep.add(k));
+    if (PV.layer) keep.add('layBtn');
+  }
+  const active = !!(PV.layer || REPLAY.on || PV.show);
+  const sig = CTL.open + '|' + [...keep].join(',') + '|' + active;
+  if (sig === CTL.sig) return; CTL.sig = sig;
+  pc.classList.toggle('closed', !CTL.open); pc.classList.toggle('open', CTL.open);
+  const m = $('#ctlMenu'); m.classList.toggle('dot', active && !CTL.open); m.classList.toggle('active', CTL.open);
+  let i = 0;
+  for (const b of pc.children) {
+    if (b === m) continue;
+    const k = keep.has(b.id);
+    b.classList.toggle('keep', k);
+    b.style.transitionDelay = CTL.open ? (i++ * 35) + 'ms' : '0ms';
+    if (REPLAY.on && !k) b.classList.add('ctlhide'); else b.classList.remove('ctlhide');
+  }
+}
+
+
+/* ---------- v0.13: Kaffeevollautomat Siemens EQ.9 plus connect s500 ---------- */
+// [Schlüssel, Name, Standardmenge ml, min, max, Kaffee (Stärke wählbar), 2 Tassen möglich, Milch]
+const COFFEE_DRINKS = [
+  ['espresso', 'Espresso', 40, 35, 60, 1, 1, 0], ['ristretto', 'Ristretto', 25, 20, 40, 1, 1, 0], ['doppio', 'Doppio+', 80, 70, 120, 1, 0, 0],
+  ['kaffee', 'Kaffee', 180, 100, 300, 1, 1, 0], ['cappuccino', 'Cappuccino', 200, 120, 300, 1, 1, 1], ['latte', 'Caffè Latte', 250, 150, 350, 1, 1, 1],
+  ['macchiato', 'Latte Macchiato', 300, 200, 400, 1, 1, 1], ['flatwhite', 'Flat White', 200, 120, 280, 1, 1, 1],
+  ['schaum', 'Milchschaum', 150, 80, 300, 0, 0, 1], ['warm', 'Warme Milch', 200, 100, 300, 0, 0, 1], ['heiss', 'Heiße Milch', 200, 100, 300, 0, 0, 1], ['wasser', 'Heißwasser', 200, 50, 400, 0, 0, 0]];
+const CD = k => COFFEE_DRINKS.find(x => x[0] === k) || COFFEE_DRINKS[4];
+const COFFEE_ST = { ready: 'Bereit', brew: 'Brüht', water: 'Wassertank leer', tray: 'Schale voll', milk: 'Milchsystem reinigen', off: 'Aus (Standby)' };
+const fmtCt = v => (v ?? 0).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' ct';
+function coffeeText(d) {
+  const s = d.st;
+  if (s.state === 'brew') return `${CD(s.drink)[1]}${s.two ? ' · 2 Tassen' : ''} · noch ${mmss(Math.max(0, s.left))}`;
+  return COFFEE_ST[s.state] || 'Bereit';
+}
+const coffeeShort = d => d.st.state === 'brew' ? 'brüht' : d.st.state === 'ready' ? 'bereit' : d.st.state === 'off' ? 'aus' : '!';
+// Leistung der Mess-Steckdose folgt dem Gerät: Mahlen → Aufheizen → Pumpe
+function coffeePlugW(c) {
+  if (!c || c.st.state === 'off') return 0.4;
+  if (c.st.state !== 'brew') return 2.4 + 0.3 * Math.random();
+  const p = 1 - c.st.left / Math.max(1, c.st.total);
+  return p < 0.12 ? 140 + 30 * Math.random() : p < 0.78 ? 1340 + 60 * Math.random() : 55 + 20 * Math.random();
+}
+function coffeeBrew(d, k, strength, ml, two, quiet) {
+  if (REPLAY.on) return toast('Rückblick läuft – Steuern ist pausiert');
+  const s = d.st, dr = CD(k);
+  if (s.state === 'off') s.state = 'ready', s.on = true;
+  if (s.state === 'brew') return quiet || toast('Er brüht gerade schon');
+  if (s.state !== 'ready') return toast(`${d.name}: ${COFFEE_ST[s.state]}`);
+  const amount = ml || dr[2], n = two && dr[6] ? 2 : 1;
+  const total = Math.round((dr[5] ? 22 : 14) + amount / 9) * (n === 2 ? 1.6 : 1);
+  Object.assign(s, { state: 'brew', drink: dr[0], left: total, total, strength: strength || 3, ml: amount, two: n === 2 });
+  d._cups = n; histRec(d.id, { state: 'brew' });
+  log('switch', 'coffee', `${d.name}: ${dr[1]}${n === 2 ? ' (2 Tassen)' : ''} gestartet`);
+  if (!quiet) toast(`${dr[1]} wird zubereitet`);
+  dirty = true; refresh();
+}
+function coffeeTick(dt) {
+  for (const d of DEV) if (d.type === 'coffee' && d.st.state === 'brew') {
+    const s = d.st; s.left -= dt;
+    if (s.left > 0) continue;
+    const dr = CD(s.drink), n = s.two ? 2 : 1;
+    s.water = Math.max(0, s.water - Math.round(s.ml * n / 18));
+    if (dr[5]) s.tray = Math.min(100, s.tray + 9 * n);
+    if (dr[7]) s.milkN = (s.milkN || 0) + n;
+    s.state = s.water <= 0 ? 'water' : s.tray >= 100 ? 'tray' : s.milkN >= 8 ? 'milk' : 'ready';
+    s.left = 0; histRec(d.id, { state: s.state });
+    log('switch', 'coffee', `${d.name}: ${dr[1]} fertig${s.state !== 'ready' ? ' · ' + COFFEE_ST[s.state] : ''}`);
+    if (s.state !== 'ready') toast(`${d.name}: ${COFFEE_ST[s.state]}`);
+    dirty = true; refresh();
+  }
+}
+// Brühvorgang an der Mess-Steckdose erkennen: Leistungsspitze ab S.coffee.thr Watt, Ende wenn < 100 W für 5 s
+const CLOG_LS = 'wohnwerk.coffee.v1';
+let CLOG = []; try { CLOG = JSON.parse(localStorage.getItem(CLOG_LS) || '[]'); } catch (e) { CLOG = []; }
+function brewDetect(p, dt) {
+  const c = p._cy || (p._cy = { run: false, e: 0, dur: 0, low: 0, hi: 0 }), w = p.st.w || 0;
+  if (!c.run) { if (w >= (+S.coffee.thr || 800)) Object.assign(c, { run: true, e: 0, dur: 0, low: 0, hi: 0, t0: Date.now() }); else return; }
+  c.e += w * dt / 3600 / 1000; c.dur += dt; if (w >= (+S.coffee.thr || 800)) c.hi += dt;
+  c.low = w < 100 ? c.low + dt : 0;
+  if (c.low >= 5 || c.dur > 600) {
+    c.run = false;
+    if (c.hi >= 6) {
+      const m = DEV.find(x => x.type === 'coffee' && x.plug === p.id);
+      CLOG.push({ t: c.t0, kwh: +c.e.toFixed(4), cups: (m && m._cups) || 1, dev: p.id });
+      const cut = Date.now() - 400 * 86400000; CLOG = CLOG.filter(x => x.t > cut).slice(-3000);
+      try { localStorage.setItem(CLOG_LS, JSON.stringify(CLOG)); } catch (e) {}
+    }
+  }
+}
+function coffeeDemo() { // Demo-Verlauf der letzten 13 Tage (nur bis Home Assistant läuft)
+  const out = [], n0 = new Date(now());
+  for (let i = 13; i >= 1; i--) {
+    const d = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate() - i), key = ymd(d), cnt = 2 + Math.floor(hash01(key + 'c') * 3);
+    for (let j = 0; j < cnt; j++) out.push({ t: d.getTime() + (7 + j * 3.5 + hash01(key + j) * 2) * 3600000, kwh: 0.011 + 0.006 * hash01(key + 'k' + j), cups: hash01(key + 't' + j) > 0.85 ? 2 : 1, demo: 1 });
+  }
+  return out;
+}
+function coffeeStats() {
+  const list = (S.ha && S.ha.url ? [] : coffeeDemo()).concat(CLOG), n0 = new Date(now());
+  const d0 = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate()).getTime(), w0 = d0 - ((n0.getDay() + 6) % 7) * 86400000;
+  let today = 0, week = 0, cups = 0, kwh = 0, kwhT = 0;
+  for (const x of list) { cups += x.cups; kwh += x.kwh; if (x.t >= d0) { today += x.cups; kwhT += x.kwh; } if (x.t >= w0) week += x.cups; }
+  const per = cups ? kwh / cups : 0, price = pwPrice(ymd(n0)).price;
+  return { today, week, cups, kwh: per, ct: per * price, costToday: kwhT * price / 100, list };
+}
+function openCoffee(d) {
+  const s = d.st; let sel = s.drink || S.coffee.fav, str = s.strength || S.coffee.favStrength || 3, ml = 0, two = false;
+  const h = shead('coffee', d.name, `${roomName(d.room)} · ${d.brand} ${d.model}`) + `
+    <div class="ctl"><div class="ctlrow"><b id="cfSt"></b><label class="tog"><input type="checkbox" id="cfOn"><span></span></label></div>
+      <div class="cfbars"><div><span>Wassertank</span><i><em id="cfW"></em></i></div><div><span>Tresterschale</span><i><em id="cfT"></em></i></div></div>
+      <div class="cfprog hidden" id="cfP"><i><em id="cfPb"></em></i><button class="btn" id="cfStop">Abbrechen</button></div>
+      <div class="btnrow" id="cfFix"></div></div>
+    <div class="ctl"><div class="lbl">Getränk <button class="chip" id="cfFav">${ic('star')} Favorit</button></div><div class="cfgrid" id="cfG">${COFFEE_DRINKS.map(x => `<button class="cfd" data-cd="${x[0]}"><b>${x[1]}</b><span>${x[2]} ml</span></button>`).join('')}</div></div>
+    <div class="ctl" id="cfStrC"><div class="ctlrow"><b>Stärke</b><div class="cfstr" id="cfStr">${[1, 2, 3, 4, 5].map(i => `<button data-s="${i}"><i></i></button>`).join('')}</div></div></div>
+    <div class="ctl"><div class="lbl">Menge <b id="cfMlL"></b></div><input type="range" id="cfMl"></div>
+    <div class="ctl" id="cfTwoC"><div class="ctlrow"><b>2 Tassen</b><label class="tog"><input type="checkbox" id="cfTwo"><span></span></label></div></div>
+    <div class="btnrow"><button class="btn primary" id="cfGo">${ic('play')} Starten</button><button class="btn" id="cfSaveFav">${ic('star')} Als Favorit</button></div>
+    <div class="sectiontitle">Verbrauch (Mess-Steckdose)</div><div class="card" id="cfStats"></div>
+    <div class="sub" style="padding:6px 2px 0">Home Connect liefert keinen Stromverbrauch – die Werte kommen aus den Leistungsspitzen der Steckdose „${esc((BY[d.plug] || {}).name || '–')}“. Demo-Werte, bis Home Assistant läuft.</div>`;
+  const pick = () => {
+    const dr = CD(sel); if (!ml || ml < dr[3] || ml > dr[4]) ml = sel === S.coffee.fav && S.coffee.favMl ? S.coffee.favMl : dr[2];
+    $$('#cfG .cfd').forEach(b => b.classList.toggle('on', b.dataset.cd === sel));
+    $('#cfStrC').classList.toggle('off', !dr[5]); $('#cfTwoC').classList.toggle('off', !dr[6]);
+    if (!dr[6]) { two = false; $('#cfTwo').checked = false; }
+    $$('#cfStr button').forEach(b => b.classList.toggle('on', +b.dataset.s <= str));
+    const r = $('#cfMl'); r.min = dr[3]; r.max = dr[4]; r.step = 5; r.value = ml; r.style.setProperty('--p', (ml - dr[3]) / (dr[4] - dr[3]) * 100 + '%');
+    $('#cfMlL').textContent = ml + ' ml';
+  };
+  const upd = () => {
+    if (!$('#cfSt')) return;
+    $('#cfSt').textContent = coffeeText(d); $('#cfOn').checked = s.state !== 'off';
+    $('#cfW').style.width = s.water + '%'; $('#cfW').classList.toggle('bad', s.water < 15);
+    $('#cfT').style.width = s.tray + '%'; $('#cfT').classList.toggle('bad', s.tray > 85);
+    const br = s.state === 'brew'; $('#cfP').classList.toggle('hidden', !br); if (br) $('#cfPb').style.width = (1 - s.left / s.total) * 100 + '%';
+    $('#cfGo').disabled = s.state !== 'ready' && s.state !== 'off';
+    const fix = { water: ['water', 'Wassertank gefüllt'], tray: ['tray', 'Schale geleert'], milk: ['milk', 'Milchsystem gereinigt'] }[s.state];
+    const fx = $('#cfFix'); const want = fix ? `<button class="btn primary" data-fix="${fix[0]}">${fix[1]}</button>` : '';
+    if (fx.dataset.k !== s.state) { fx.dataset.k = s.state; fx.innerHTML = want; const b = fx.querySelector('button'); if (b) b.onclick = () => { if (fix[0] === 'water') s.water = 100; if (fix[0] === 'tray') s.tray = 0; if (fix[0] === 'milk') s.milkN = 0; s.state = s.water <= 0 ? 'water' : s.tray >= 100 ? 'tray' : s.milkN >= 8 ? 'milk' : 'ready'; histRec(d.id, { state: s.state }); log('switch', 'coffee', `${d.name}: ${fix[1]}`); refresh(); upd(); }; }
+    const cs = coffeeStats(), p = BY[d.plug];
+    $('#cfStats').innerHTML = [['Leistung jetzt', p ? fmtW(p.st.w) : '–'], ['Tassen heute', cs.today], ['Tassen diese Woche', cs.week], ['Strom pro Tasse', Math.round(cs.kwh * 1000) + ' Wh'], ['Ø Kosten pro Tasse', fmtCt(cs.ct)], ['Kosten heute', eur(cs.costToday)]]
+      .map(([a, b]) => `<div class="field"><label>${a}</label><b>${b}</b></div>`).join('');
+  };
+  openSheet(h, r => {
+    r.querySelectorAll('[data-cd]').forEach(b => b.onclick = () => { sel = b.dataset.cd; ml = 0; pick(); });
+    r.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { str = +b.dataset.s; pick(); });
+    bindSlider($('#cfMl', r), v => { ml = v; $('#cfMlL').textContent = v + ' ml'; });
+    $('#cfTwo', r).onchange = e => { two = e.target.checked; };
+    $('#cfOn', r).onchange = e => { if (s.state === 'brew') { e.target.checked = true; return; } setDev(d.id, e.target.checked ? { on: true, state: 'ready' } : { on: false, state: 'off' }); upd(); };
+    $('#cfFav', r).onclick = () => { sel = S.coffee.fav; str = S.coffee.favStrength || 3; ml = 0; pick(); };
+    $('#cfSaveFav', r).onclick = () => { S.coffee.fav = sel; S.coffee.favStrength = str; S.coffee.favMl = ml; saveSettings(); toast(`Favorit: ${CD(sel)[1]}`); };
+    $('#cfGo', r).onclick = () => { coffeeBrew(d, sel, str, ml, two); upd(); };
+    $('#cfStop', r).onclick = () => { s.state = 'ready'; s.left = 0; histRec(d.id, { state: 'ready' }); log('switch', 'coffee', `${d.name}: abgebrochen`); refresh(); upd(); };
+    pick(); upd();
+  }, upd);
+}
+
+const TYPE_NAME = { light: 'Licht', switch: 'Lichtschalter', cover: 'Rollo', thermostat: 'Thermostat', plug: 'Steckdose', motion: 'Bewegungsmelder', presence: 'Präsenzmelder', camera: 'Kamera', solar: 'Solarspeicher', contact: 'Fenster-/Türkontakt', speaker: 'Lautsprecher', satellite: 'Heimkino-Lautsprecher', tv: 'Fernseher (Fire TV)', meter: 'Messkreis (z. B. Shelly)', coffee: 'Kaffeevollautomat' };
 
 /* ---------------- Einstellungen ---------------- */
 const LS = 'wohnwerk.settings.v1';
@@ -121,7 +306,11 @@ function loadSettings() {
     const add = { q_aus: { tv_wz: 'off', tv_sz: 'off' }, q_kino: { tv_wz: 'app:Netflix' } };
     for (const q of S.quick) if (add[q.id]) q.acts = Object.assign({}, add[q.id], q.acts || {});
   }
-  S.migr = Math.max(S.migr || 0, 5);
+  if ((S.migr || 0) < 6) { // v0.13: Kaffee-Steckdose ist jetzt „Nur messen“ – nicht mehr schalten
+    for (const q of S.quick) if (q.acts) delete q.acts.p_kaffee;
+  }
+  S.coffee = Object.assign({ fav: 'cappuccino', favStrength: 3, favMl: 0, thr: 800 }, s.coffee || {});
+  S.migr = Math.max(S.migr || 0, 6);
 }
 function saveSettings() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 loadSettings();
@@ -143,6 +332,8 @@ function buildDevices() {
     if (o.parent) dev.parent = o.parent;
     if (o.role) dev.role = o.role;
     if (o.door !== undefined) dev.door = o.door;
+    if (o.measure !== undefined) dev.measure = o.measure;
+    if (o.plug !== undefined) dev.plug = o.plug;
     for (const k of ['tvSize', 'mount', 'face']) if (o[k] != null) dev[k] = o[k];
     if (prev[d.id]) dev.st = prev[d.id].st;
     return dev;
@@ -177,6 +368,7 @@ function isOn(d) {
     case 'satellite': return satOn(d);
     case 'tv': return !!s.on;
     case 'meter': return (s.w || 0) > 5;
+    case 'coffee': return s.state === 'brew';
   }
 }
 const satEnabled = d => { const p = BY[d.parent]; return !!p && (d.role === 'sub' ? p.st.sub !== false : p.st.surround !== false); };
@@ -191,7 +383,7 @@ function valText(d) {
   switch (d.type) {
     case 'light': return s.on ? `An · ${s.bri} %${s.fx ? ' · ' + FXN[s.fx] : ''}` : 'Aus';
     case 'switch': return s.on ? 'An' : 'Aus';
-    case 'plug': return s.on ? `An · ${fmtW(s.w)}` : 'Aus';
+    case 'plug': return d.measure ? `Misst · ${fmtW(s.w)}` : s.on ? `An · ${fmtW(s.w)}` : 'Aus';
     case 'cover': return coverText(s);
     case 'thermostat': return s.mode === 'heat' ? `${fmt1(s.cur)} °C → ${fmt1(s.target)} °C` : `Aus · ${fmt1(s.cur)} °C`;
     case 'motion': return (s.motion ? 'Bewegung' : 'Ruhe') + ` · ${fmt1(s.temp)} °C`;
@@ -202,6 +394,7 @@ function valText(d) {
     case 'satellite': { const p = BY[d.parent]; if (!p) return 'keine Soundbar'; return !satEnabled(d) ? 'ausgeschaltet' : p.st.playing ? 'spielt mit ' + p.name : 'bereit'; }
     case 'tv': return s.on ? (s.app ? '▶ ' + s.app : 'An') : 'Aus';
     case 'meter': return fmtW(s.w || 0) + ' · heute ' + fmt1(s.today || 0) + ' kWh';
+    case 'coffee': return coffeeText(d);
     case 'speaker': { const t = trackOf(s); return (s.playing ? '▶ ' + t[0] : 'Pausiert') + ' · ' + (s.muted ? 'stumm' : s.vol + ' %') + (s.group ? ' · Gruppe' : ''); }
   }
 }
@@ -218,6 +411,7 @@ function badgeText(d) {
     case 'satellite': return d.role === 'sub' ? 'Sub' : d.role === 'sl' ? 'L' : 'R';
     case 'tv': return s.on ? (s.app || 'an') : '';
     case 'meter': return fmtW(s.w || 0);
+    case 'coffee': return s.state === 'brew' ? mmss(Math.max(0, s.left)) : COFFEE_ST[s.state] && s.state !== 'ready' && s.state !== 'off' ? '!' : '';
     default: return '';
   }
 }
@@ -253,17 +447,44 @@ function sunElev(date, lat, lon) {
   return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / R;
 }
 let SCENE = { elev: 0, day: 1, amb: 1, dark: false };
+/* v0.13: Schlicht-Design – Nacht in Anthrazit statt Blau; „Immer dunkel“ dämpft den Grundriss auch tagsüber */
+const MV = {};
+function modernVariant(anth, forced) {
+  const key = (anth ? 'a' : 'b') + (forced ? 'f' : '');
+  if (MV[key]) return MV[key];
+  const b = THEMES.modern, v = Object.assign({}, b, { sky: Object.assign({}, b.sky) });
+  if (anth) {
+    v.night = [22, 23, 26]; v.sky.nightTop = [18, 19, 21]; v.sky.nightBot = [31, 33, 36];
+    v.glass = n => [lerp(168, 58, n), lerp(205, 62, n), lerp(230, 68, n)];
+  }
+  if (forced) {
+    v.amb = [0.42, 0.6]; v.sun = [235, 228, 212];
+    v.sky.dayTop = anth ? [26, 28, 31] : [12, 17, 26]; v.sky.dayBot = anth ? [36, 38, 42] : [22, 30, 44];
+    v.sky.dusk = anth ? [60, 58, 56] : [40, 46, 70];
+    v.wall = [192, 192, 194]; v.slab = [92, 90, 88]; v.door = [96, 86, 74]; v.door2 = [132, 124, 112];
+    const fl = anth ? [44, 46, 50] : [26, 34, 48];
+    v.floor = rm => mixC(hex(rm.floor), fl, 0.42);
+    v.furn = c => mixC(c, fl, 0.3);
+    const g = v.glass; v.glass = n => mixC(g(Math.max(n, 0.6)), anth ? [70, 74, 80] : [50, 70, 100], 0.3);
+  }
+  return (MV[key] = v);
+}
 function updateScene() {
   T = THEMES[S.style] || THEMES.modern;
   const el = sunElev(now(), S.lat, S.lon);
-  const day = smooth(-7, 8, el);
-  const night = S.themeMode === 'dark' || (S.themeMode === 'auto' && el < -3);
+  const md = S.themeMode || 'auto';
+  const forced = md === 'dark' || md === 'darkBlue';
+  const night = forced || ((md === 'auto' || md === 'autoBlue') && el < -3);
+  const anth = S.style === 'modern' && (md === 'auto' || md === 'dark');
+  if (S.style === 'modern') T = modernVariant(anth, forced);
+  let day = smooth(-7, 8, el);
   const dark = S.style === 'cyber' || S.style === 'matrix' ? true : night;
   let cl0 = 0; try { cl0 = wxNow().cloud || 0; } catch (e) {}
   SCENE = { elev: el, day, amb: lerp(T.amb[0], T.amb[1], day * (1 - 0.28 * cl0)), dark, cloud: cl0 };
   const cl = document.documentElement.classList;
   for (const k of Object.keys(THEMES)) cl.toggle('th-' + k, S.style === k);
   cl.toggle('dark', dark); cl.toggle('day', !night);
+  cl.toggle('anth', anth && dark); cl.toggle('mute', S.style === 'modern' && forced);
   const m = $('meta[name=theme-color]');
   if (m) { const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); if (bg) m.content = bg; }
 }
@@ -317,11 +538,12 @@ function simTick() {
     if (!d.st.on) { d.st.w = 0; continue; }
     if (d.id === 'p_spuel') { dwCycle = (dwCycle + dt) % 3600; d.st.w = dwCycle < 200 ? 1950 + 80 * Math.random() : dwCycle < 900 ? 40 + 25 * Math.random() : dwCycle < 1100 ? 1800 + 80 * Math.random() : dwCycle < 1600 ? 1 : dwCycle < 1700 ? 30 + 10 * Math.random() : 0.5; }
     else if (d.id === 'p_wm') { wmCycle = (wmCycle + dt) % 900; d.st.w = wmCycle < 140 ? 1900 + 150 * Math.random() : wmCycle < 520 ? 120 + 260 * Math.random() : 2; }
-    else if (d.id === 'p_kaffee') {
-      if (coffeeSpike > 0) { coffeeSpike -= dt; d.st.w = 1250 + 60 * Math.random(); } else { d.st.w = 2.5; if (Math.random() < 0.004 * dt) coffeeSpike = 35; }
-    } else d.st.w = (d.watt || 20) * (0.92 + 0.16 * Math.random());
+    else if (DEV.some(c => c.type === 'coffee' && c.plug === d.id)) d.st.w = coffeePlugW(DEV.find(c => c.type === 'coffee' && c.plug === d.id));
+    else d.st.w = (d.watt || 20) * (0.92 + 0.16 * Math.random());
     d.st.today += d.st.w * dt / 3600 / 1000;
+    if (d.measure || DEV.some(c => c.type === 'coffee' && c.plug === d.id)) brewDetect(d, dt);
   }
+  coffeeTick(dt);
   // Sonos
   for (const d of DEV) if (d.type === 'speaker' && d.st.playing && !d.st.group) {
     d.st.pos += dt; if (d.st.pos >= durOf(d.st)) { d.st.pos = 0; d.st.idx = (d.st.idx || 0) + 1; }
@@ -364,6 +586,10 @@ function simTick() {
 function setDev(id, patch, quiet) {
   const d = BY[id]; if (!d) return;
   if (REPLAY.on) { toast('Rückblick läuft – Steuern ist pausiert'); return; }
+  if (d.type === 'plug' && d.measure && 'on' in patch) { // „Nur messen“: Schalten gesperrt
+    if (patch.on === false && !quiet) toast(`${d.name}: nur messen – Schalten gesperrt`);
+    patch = Object.assign({}, patch); delete patch.on; if (!Object.keys(patch).length) { refresh(); return; }
+  }
   const was = valText(d);
   if (d.type === 'cover' && 'pos' in patch) { d.st.target = clamp(patch.pos, 0, 100); delete patch.pos; startCover(); }
   Object.assign(d.st, patch);
@@ -401,6 +627,7 @@ function startCover() {
 function applyAct(d, a) {
   if (!a) return;
   const [k, v] = a.split(':');
+  if (d.type === 'coffee') { if (k === 'brew') return coffeeBrew(d, S.coffee.fav, S.coffee.favStrength, S.coffee.favMl, false, true); return setDev(d.id, k === 'off' ? { on: false, state: 'off' } : { on: true, state: d.st.state === 'off' ? 'ready' : d.st.state }, true); }
   if (k === 'app') return setDev(d.id, { on: true, app: v }, true);
   if (k === 'play') return setDev(d.id, { playing: true }, true);
   if (k === 'pause') return setDev(d.id, { playing: false }, true);
@@ -425,6 +652,7 @@ function warnings() {
   for (const d of DEV) {
     if (d.st.bat != null && d.st.bat < (S.batWarn || 20)) w.push({ d, text: `${d.name} ${roomName(d.room)}: Batterie ${d.st.bat} %` });
     if (d.type === 'camera' && !d.st.online) w.push({ d, text: `${d.name} offline` });
+    if (d.type === 'coffee' && ['water', 'tray', 'milk'].includes(d.st.state)) w.push({ d, text: `${d.name}: ${COFFEE_ST[d.st.state]}` });
   }
   for (const t of hostWarnings()) w.push({ d: null, host: true, text: t });
   return w;
@@ -1311,17 +1539,26 @@ $('#editBtn').onclick = () => editMode ? stopEdit() : startEdit();
 $('#themeBtn').innerHTML = ic('palette');
 $('#themeBtn').onclick = () => openThemePicker();
 const THEME_OPTS = [['modern', 'Schlicht & modern', 'Hell und klar, folgt dem Sonnenstand'], ['steam', 'Steampunk', 'Kupfer, Messing, Rost und Gaslicht'], ['cyber', 'Cyberpunk', 'Leuchtreklame, Signalgelb, nasser Asphalt'], ['matrix', 'Matrix', 'Grüner Code auf Schwarz, Drahtgitter']];
+const THEME_MODES = [['auto', 'Nach Sonnenstand (Anthrazit)'], ['autoBlue', 'Nach Sonnenstand (Blau)'], ['light', 'Immer hell'], ['dark', 'Immer dunkel (Anthrazit)'], ['darkBlue', 'Immer dunkel (Blau)']];
 function openThemePicker() {
   openSheet(shead('palette', 'Design', 'Gilt für die ganze App') + `<div class="themes">${THEME_OPTS.map(([k, n, dsc]) =>
-    `<button class="themecard tc-${k} ${S.style === k ? 'on' : ''}" data-th="${k}"><span class="tprev"><i></i><i></i><i></i></span><b>${n}</b><span>${dsc}</span></button>`).join('')}</div>`,
-  r => r.querySelectorAll('[data-th]').forEach(b => b.onclick = () => {
-    S.style = b.dataset.th; saveSettings(); applyTheme(true);
-    r.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('on', x === b));
-  }));
+    `<button class="themecard tc-${k} ${S.style === k ? 'on' : ''}" data-th="${k}"><span class="tprev"><i></i><i></i><i></i></span><b>${n}</b><span>${dsc}</span></button>`).join('')}</div>
+    <div class="tmodes ${S.style === 'modern' ? '' : 'hidden'}"><div class="sub">Darstellung (Schlicht &amp; modern)</div><div class="chips">${THEME_MODES.map(([k, n]) => `<button class="chip ${(S.themeMode || 'auto') === k ? 'on' : ''}" data-tm="${k}">${n}</button>`).join('')}</div></div>`,
+  r => {
+    r.querySelectorAll('[data-th]').forEach(b => b.onclick = () => {
+      S.style = b.dataset.th; saveSettings(); applyTheme(true);
+      r.querySelectorAll('[data-th]').forEach(x => x.classList.toggle('on', x === b));
+      r.querySelector('.tmodes').classList.toggle('hidden', S.style !== 'modern');
+    });
+    r.querySelectorAll('[data-tm]').forEach(b => b.onclick = () => {
+      S.themeMode = b.dataset.tm; saveSettings(); applyTheme();
+      r.querySelectorAll('[data-tm]').forEach(x => x.classList.toggle('on', x === b));
+    });
+  });
 }
 
 /* ---------- Tages-Rückblick ---------- */
-const HIST_LS = 'wohnwerk.hist.v1', HKEYS = ['on', 'bri', 'color', 'fx', 'pos', 'target', 'playing', 'vol', 'app', 'mode', 'motion', 'occ', 'open', 'w'];
+const HIST_LS = 'wohnwerk.hist.v1', HKEYS = ['on', 'bri', 'color', 'fx', 'pos', 'target', 'playing', 'vol', 'app', 'mode', 'motion', 'occ', 'open', 'w', 'state'];
 let HIST = []; try { HIST = JSON.parse(localStorage.getItem(HIST_LS) || '[]'); } catch (e) { HIST = []; }
 let histSaveT = 0;
 function histRec(id, patch) {
@@ -1816,6 +2053,15 @@ function drawTopFx(tn, L) {
     if (d.hidden) continue;
     if (PV.room && !editMode && devRoom(d) !== PV.room) continue;
     const vis = badgeVis(d);
+    if (d.type === 'coffee' && d.st.state === 'brew') { // Dampf beim Brühen
+      anim = true;
+      for (let i = 0; i < 4; i++) {
+        const k = (t / 2.2 + i / 4) % 1, p = proj(d.x + Math.sin(k * 7 + i * 1.7) * 0.07, d.y - 0.05, 1.05 + k * 0.85);
+        ctx.save(); ctx.globalAlpha = 0.55 * Math.sin(k * Math.PI); ctx.fillStyle = SCENE.dark ? 'rgb(210,214,220)' : 'rgb(255,255,255)';
+        ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 4;
+        ctx.beginPath(); ctx.arc(p[0] + (vis ? sc * 0.55 : 0), p[1], clamp(sc * (0.06 + k * 0.1), 2, 9), 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      }
+    }
     if ((d.type === 'light' || d.type === 'switch') && d.st.on && !vis) {
       const l = fxLight(d), p = proj(d.x, d.y, 0.9), r = clamp(sc * 0.42, 8, 26);
       if (d.st.fx) anim = true;
@@ -1998,7 +2244,7 @@ function shead(icn, title, sub) {
   return `<div class="shead"><div class="bigic">${ic(icn)}</div><div class="t"><b>${esc(title)}</b><span>${esc(sub)}</span></div><button class="x">${ic('x')}</button></div>`;
 }
 function devRow(d) {
-  const tog = ['light', 'switch', 'plug'].includes(d.type);
+  const tog = ['light', 'switch', 'plug'].includes(d.type) && !d.measure;
   return `<div class="row" data-dev="${d.id}">
     <div class="ricon ${d.type}" data-ric="${d.id}">${ic(devIcon(d))}</div>
     <div class="rtxt"><b>${esc(d.name)}</b><span data-val="${d.id}"></span></div>
@@ -2052,11 +2298,13 @@ function setSliderVal(el, v) { if (!el || el.isBusy?.()) return; el.value = v; e
 function openDevice(d) {
   if (!d) return;
   if (d.type === 'satellite') { if (BY[d.parent]) return openDevice(BY[d.parent]); }
+  if (d.type === 'coffee') return openCoffee(d);
   if (RUN[d.id]?.state === 'done') { RUN[d.id].state = 'idle'; dirty = true; }
   const sub = `${roomName(d.room)} · ${d.brand}${d.model ? ' ' + d.model : ''}`;
   let h = shead(devIcon(d), d.name, sub), mount, upd;
   const s = d.st;
-  if (d.type === 'light' || d.type === 'switch' || d.type === 'plug') {
+  if (d.type === 'plug' && d.measure) h += `<div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><span class="lockpill">${ic('lock')} Nur messen</span></div><div class="sub" style="margin-top:6px">Schalten ist gesperrt – die Steckdose bleibt immer an und wird bei „Alles aus“ und Schnellaktionen übersprungen. Ändern unter Verwaltung → Geräte.</div></div>`;
+  else if (d.type === 'light' || d.type === 'switch' || d.type === 'plug') {
     h += `<div class="ctl"><div class="ctlrow"><b data-val="${d.id}"></b><label class="tog"><input type="checkbox" data-tog="${d.id}"><span></span></label></div></div>`;
   }
   if (d.type === 'light') {
@@ -2283,6 +2531,7 @@ function showTab(id) {
   curTab = id;
   $$('.view').forEach(v => v.classList.toggle('active', v.id === id));
   $$('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === id));
+  if ($('#tCur')) tabCur();
   $('#timePop').classList.add('hidden');
   if (id === 'v-plan') { resize(); dirty = true; }
   if (id === 'v-rooms') renderRooms();
@@ -2291,8 +2540,24 @@ function showTab(id) {
   if (id === 'v-admin') renderAdmin();
   if (id === 'v-tiles') renderTiles();
 }
-$('#tabbar').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); });
+$('#tabbar').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { showTab(b.dataset.tab); tabCur(); setTimeout(() => tabSet(false), 260); } });
+/* v0.13: Tab-Leiste eingeklappt – Antippen oder Hochwischen klappt aus, nach Auswahl oder 4 s wieder ein */
+let TBT = 0;
+function tabSet(o) {
+  const t = $('#tabbar'); t.classList.toggle('tb-closed', !o); t.classList.toggle('tb-open', o);
+  clearTimeout(TBT); if (o) TBT = setTimeout(() => tabSet(false), 4000);
+}
+function tabCur() { const b = $('#tabbar .tbtns button.on'); $('#tCur').innerHTML = b ? b.querySelector('svg').outerHTML : ''; }
+(() => {
+  const t = $('#tabbar'); let y0 = null;
+  t.addEventListener('pointerdown', e => { if (t.classList.contains('tb-closed')) { y0 = e.clientY; e.preventDefault(); } });
+  t.addEventListener('pointerup', () => { if (y0 != null && t.classList.contains('tb-closed')) tabSet(true); y0 = null; });
+  t.addEventListener('touchmove', e => { if (y0 != null && y0 - e.touches[0].clientY > 14) { tabSet(true); y0 = null; } }, { passive: true });
+  t.addEventListener('pointerdown', () => { if (t.classList.contains('tb-open')) tabSet(true); });
+})();
 $$('#tabbar [data-ic]').forEach(i => i.outerHTML = ic(i.dataset.ic));
+$$('#tabbar .tbtns button').forEach(b => { const v = b.querySelector('svg'); if (v) { const r = document.createElement('i'); r.className = 'tring'; v.before(r); r.appendChild(v); } });
+tabCur();
 
 function renderRooms() {
   const el = $('#roomsList');
@@ -2379,6 +2644,7 @@ const ACT_OPTS = {
   light: [['', '— nicht ändern'], ['off', 'Aus'], ['on:100', 'An 100 %'], ['on:60', 'An 60 %'], ['on:30', 'An 30 %'], ['on:10', 'An 10 %']],
   switch: [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus']],
   plug: [['', '— nicht ändern'], ['on', 'An'], ['off', 'Aus']],
+  get coffee() { return [['', '— nicht ändern'], ['brew:fav', 'Favorit brühen (' + (COFFEE_DRINKS.find(x => x[0] === S.coffee.fav) || [, 'Cappuccino'])[1] + ')'], ['on', 'Einschalten'], ['off', 'Ausschalten']]; },
   cover: [['', '— nicht ändern'], ['pos:100', 'Auf'], ['pos:75', '75 % offen'], ['pos:50', '50 % offen'], ['pos:25', '25 % offen'], ['pos:0', 'Zu']],
   thermostat: [['', '— nicht ändern'], ['target:18', '18 °C'], ['target:19', '19 °C'], ['target:20', '20 °C'], ['target:21', '21 °C'], ['target:22', '22 °C'], ['target:23', '23 °C'], ['mode:off', 'Heizung aus']],
 };
@@ -2389,7 +2655,8 @@ function renderAdmin() {
   <div class="sectiontitle">Allgemein</div>
   <div class="card">
     <div class="field"><label>App-Name</label><input type="text" id="aName" value="${esc(S.appName)}"></div>
-    <div class="field"><label>Darstellung</label><select id="aTheme">${opt([['auto', 'Nach Sonnenstand'], ['light', 'Immer hell'], ['dark', 'Immer dunkel']], S.themeMode)}</select></div>
+    <div class="field"><label>Darstellung</label><select id="aTheme">${opt(THEME_MODES, S.themeMode || 'auto')}</select></div>
+    <div class="note" style="border-top:0;padding-top:0">Gilt für „Schlicht &amp; modern“. „Immer dunkel“ dämpft auch den Grundriss tagsüber.</div>
     <div class="field"><label>Design</label><select id="aStyle">${opt(THEME_OPTS.map(t => [t[0], t[1]]), S.style)}</select></div>
     <div class="field"><label>Uhrzeit testen</label><label class="tog"><input type="checkbox" id="aTT" ${S.testTime.on ? 'checked' : ''}><span></span></label></div>
   </div>
@@ -2472,12 +2739,12 @@ function renderAdmin() {
 }
 function editQuick(i) {
   const q = S.quick[i];
-  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv'];
+  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv', 'coffee'];
   let h = shead(q.icon, 'Schnellaktion', 'Was soll geschaltet werden?');
   h += `<div class="card"><div class="field"><label>Name</label><input type="text" id="qName" value="${esc(q.name)}"></div>
     <div class="field"><label>Symbol</label><select id="qIcon">${opt(QA_ICONS, q.icon)}</select></div></div>`;
   for (const g of groups) {
-    const devs = DEV.filter(d => d.type === g); if (!devs.length) continue;
+    const devs = DEV.filter(d => d.type === g && !d.measure); if (!devs.length) continue;
     h += `<div class="sectiontitle">${TYPE_NAME[g]}${g === 'light' ? ' (Hue)' : ''}</div><div class="card">${devs.map(d => `<div class="field"><label>${esc(d.name)} <span class="sub">· ${roomName(d.room)}</span></label><select data-act="${d.id}">${opt(ACT_OPTS[g], q.acts?.[d.id] || '')}</select></div>`).join('')}</div>`;
   }
   h += `<div class="btnrow" style="margin-top:6px"><button class="btn primary" id="qTest">Jetzt ausführen</button><button class="btn danger" id="qDel">Löschen</button></div>`;
@@ -2533,6 +2800,8 @@ function editDevice(id) {
       ${d.type === 'satellite' ? `<div class="field"><label>Rolle</label><select id="dRole">${opt(Object.entries(ROLE), d.role)}</select></div><div class="field"><label>Gehört zu</label><select id="dPar">${opt(DEV.filter(x => x.home).map(x => [x.id, x.name + ' · ' + roomName(x.room)]), d.parent)}</select></div>` : ''}
       ${d.type === 'contact' ? `<div class="field"><label>Gehört zu</label><select id="dLink">${opt([['', '— nichts'], ...WINDOWS().map(w => ['w:' + w[0], w[1]]), ...FLOOR.doors.map((x, i) => ['d:' + i, doorName(i)])], d.door != null ? 'd:' + d.door : d.window ? 'w:' + d.window : '')}</select></div>` : ''}
       ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
+      ${d.type === 'plug' ? `<div class="field"><label>Nur messen<br><span class="sub">Schalten gesperrt, nie bei „Alles aus“</span></label><label class="tog"><input type="checkbox" id="dMeas" ${d.measure ? 'checked' : ''}><span></span></label></div>` : ''}
+      ${d.type === 'coffee' ? `<div class="field"><label>Mess-Steckdose</label><select id="dPlug">${opt([['', '— keine'], ...DEV.filter(x => x.type === 'plug').map(x => [x.id, x.name + ' · ' + roomName(x.room)])], d.plug || '')}</select></div>` : ''}
       <div class="field"><label>Im Grundriss anzeigen</label><label class="tog"><input type="checkbox" id="dShow" ${d.hidden ? '' : 'checked'}><span></span></label></div>
     </div>
     <div class="btnrow"><button class="btn primary" id="dPlace">${ic('pin')} Verschieben</button><button class="btn danger" id="dDel">${ic('trash')} Löschen</button></div>`;
@@ -2550,6 +2819,8 @@ function editDevice(id) {
     const dp = $('#dPar', r); if (dp) dp.onchange = e => { o().parent = e.target.value; saveSettings(); rebuild(); };
     const w = $('#dWin', r); if (w) w.onchange = e => { o().window = e.target.value || null; saveSettings(); rebuild(); };
     $('#dShow', r).onchange = e => { o().hidden = !e.target.checked; saveSettings(); rebuild(); };
+    const ms = $('#dMeas', r); if (ms) ms.onchange = e => { o().measure = e.target.checked; if (e.target.checked) { BY[id].st.on = true; for (const q of S.quick) if (q.acts) delete q.acts[id]; } saveSettings(); rebuild(); };
+    const pl = $('#dPlug', r); if (pl) pl.onchange = e => { o().plug = e.target.value; saveSettings(); rebuild(); };
     $('#dPlace', r).onclick = () => startEdit(id);
     $('#dDel', r).onclick = () => deleteDevice(id);
   });
@@ -2834,6 +3105,7 @@ function fitHeight() {
   }
   GAP = gap;
   html.classList.toggle('gapfix', gap > 0);
+  html.style.setProperty('--gap', gap + 'px');
 }
 window.addEventListener('resize', fitHeight);
 window.addEventListener('orientationchange', () => setTimeout(fitHeight, 300));
@@ -2864,8 +3136,8 @@ const CAT = {
 const TILE_TYPES = [
   ['light', 'Licht'], ['speaker', 'Lautsprecher'], ['plug', 'Steckdosen'], ['cover', 'Rollos'], ['heat', 'Heizung'], ['sensor', 'Sensoren'],
   ['energy', 'Energie'], ['weather', 'Wetter'], ['transit', 'Fahrplan'], ['quick', 'Schnellaktion'], ['clock', 'Uhr & Datum'], ['calendar', 'Kalender'],
-  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['power', 'Stromkosten'], ['host', 'HA-Rechner'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause']];
-const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', power: 'euro', host: 'server', cam: 'camera', people: 'users' };
+  ['run', 'Gerätelauf'], ['climate', 'Raumklima'], ['status', 'Fenster & Batterien'], ['air', 'Luft & Pollen'], ['list', 'Einkaufsliste / Notiz'], ['sun', 'Sonne'], ['waste', 'Müllabfuhr'], ['power', 'Stromkosten'], ['host', 'HA-Rechner'], ['cam', 'Kamera'], ['people', 'Wer ist zu Hause'], ['coffee', 'Kaffee']];
+const TILE_IC = { energy: 'bolt', weather: 'cloudsun', transit: 'transit', quick: 'star', clock: 'clock', calendar: 'calendar', run: 'washer', climate: 'drop', status: 'shield', air: 'leaf', list: 'list', sun: 'sunrise', waste: 'trash', power: 'euro', host: 'server', cam: 'camera', people: 'users', coffee: 'coffee' };
 const short = n => String(n || '').replace(/^(S\+U|S|U)\s+/, '').replace(/\s*\(Berlin\)$/, '');
 const tileName = t => t.title || (CAT[t.type] ? CAT[t.type].name + (t.room ? ' · ' + roomName(t.room) : '') : (TILE_TYPES.find(x => x[0] === t.type) || [, ''])[1]);
 const catDevs = (cat, room) => DEV.filter(d => CAT[cat].types.includes(d.type) && !d.hidden && (!room || d.room === room));
@@ -3113,6 +3385,7 @@ function tileTap(t) {
   if (t.type === 'sun') return openSun();
   if (t.type === 'waste') return openWaste();
   if (t.type === 'power') return openPower();
+  if (t.type === 'coffee') { const d = DEV.find(x => x.type === 'coffee'); return d ? openCoffee(d) : toast('Kein Kaffeevollautomat angelegt'); }
   if (t.type === 'host') return openHost();
   if (t.type === 'cam') { const d = BY[t.dev] || DEV.find(x => x.type === 'camera'); return d ? openDevice(d) : openTileConfig(t); }
   if (t.type === 'people') return openPeople();
@@ -3464,10 +3737,10 @@ function openCalendar(keep) {
 }
 function trigEditor(id, tr) {
   tr = tr || {};
-  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv'];
+  const groups = ['light', 'switch', 'cover', 'thermostat', 'plug', 'speaker', 'tv', 'coffee'];
   return `<div class="field"><label>Schnellaktion</label><select data-tq="${id}">${opt([['', '— keine'], ...S.quick.map(q => [q.id, q.name])], tr.q || '')}</select></div>
     <details class="trdev"><summary>Einzelne Geräte (${Object.keys(tr.acts || {}).length})</summary>
-    ${groups.map(g => { const ds = DEV.filter(d => d.type === g); return ds.length ? `<div class="sectiontitle">${TYPE_NAME[g]}</div>` + ds.map(d => `<div class="field"><label>${esc(d.name)} <span class="sub">· ${roomName(d.room)}</span></label><select data-ta="${id}" data-dev="${d.id}">${opt(ACT_OPTS[g], tr.acts?.[d.id] || '')}</select></div>`).join('') : ''; }).join('')}</details>`;
+    ${groups.map(g => { const ds = DEV.filter(d => d.type === g && !d.measure); return ds.length ? `<div class="sectiontitle">${TYPE_NAME[g]}</div>` + ds.map(d => `<div class="field"><label>${esc(d.name)} <span class="sub">· ${roomName(d.room)}</span></label><select data-ta="${id}" data-dev="${d.id}">${opt(ACT_OPTS[g], tr.acts?.[d.id] || '')}</select></div>`).join('') : ''; }).join('')}</details>`;
 }
 function editEvent(ev, date) {
   const isNew = !ev;
@@ -3691,6 +3964,11 @@ function binSvg(k, open) {
 const listRows = rows => `<div class="tl">${rows.map(([a, b, c]) => `<div class="tlr${c ? ' ' + c : ''}"><b>${a}</b><span>${b}</span></div>`).join('')}</div>`;
 function tileTall(t) {
   const head = (icn, name) => `<div class="kt-h">${ic(icn)}<span>${esc(name)}</span></div>`;
+  if (t.type === 'coffee') {
+    const d = DEV.find(x => x.type === 'coffee'); if (!d) return null; const cs = coffeeStats();
+    return { on: d.st.state === 'brew', warn: ['water', 'tray', 'milk'].includes(d.st.state), html: head('coffee', tileName(t)) + `<div class="kt-v">${esc(coffeeShort(d))}<small>${esc(coffeeText(d))}</small></div>` +
+      listRows([['Heute', `${cs.today} Tassen`], ['Woche', `${cs.week} Tassen`], ['Pro Tasse', `${fmtCt(cs.ct)} · ${Math.round(cs.kwh * 1000)} Wh`], ['Wasser', d.st.water + ' %'], ['Schale', d.st.tray + ' %']]) };
+  }
   if (t.type === 'host') {
     const w = hostWarnings();
     return { warn: w.length > 0, html: head('server', tileName(t)) + `<div class="kt-v">${w.length ? w.length : '✓'}<small>${w.length ? 'Hinweise' : 'Alles in Ordnung'}</small></div>` + listRows(hostRows().map(([a, v]) => [a, v])) };
@@ -3777,6 +4055,12 @@ function tileTall(t) {
   return null;
 }
 function tileBody2(t, wide) {
+  if (t.type === 'coffee') {
+    const d = DEV.find(x => x.type === 'coffee'), head = `<div class="kt-h">${ic('coffee')}<span>${esc(tileName(t))}</span></div>`;
+    if (!d) return { html: head + '<div class="kt-x">Kein Kaffeevollautomat angelegt</div>' };
+    const cs = coffeeStats();
+    return { on: d.st.state === 'brew', warn: ['water', 'tray', 'milk'].includes(d.st.state), html: head + `<div class="kt-v">${esc(coffeeShort(d))}<small>${cs.today} heute · ${fmtCt(cs.ct)}/Tasse</small></div>${wide ? `<div class="kt-x">${esc(coffeeText(d))} · Woche ${cs.week} Tassen</div>` : ''}` };
+  }
   if (t.type === 'host') {
     const w = hostWarnings(), head = `<div class="kt-h">${ic('server')}<span>${esc(tileName(t))}</span></div>`;
     return { warn: w.length > 0, html: head + `<div class="kt-v">${w.length ? w.length : '✓'}<small>${w.length ? esc(w[0]) : `CPU ${Math.round(HOST.cpu)} % · ${Math.round(HOST.temp)} °C`}</small></div>${wide ? `<div class="kt-x">RAM ${Math.round(HOST.ram)} % · Speicher ${Math.round(HOST.disk)} %</div>` : ''}` };
@@ -4211,6 +4495,12 @@ function adminExtra() {
     <div class="field"><label>Preisänderung ab</label><input type="date" id="pwCd"></div>
     <div class="field"><label>Neuer Preis</label><input type="number" step="0.01" id="pwCp" placeholder="ct" style="max-width:64px"><input type="number" step="0.01" id="pwCb" placeholder="€" style="max-width:64px"><button class="btn" id="pwCadd" style="flex:none;padding:8px 12px">${ic('plus')}</button></div>
     <div class="note">Die Werte oben gelten bis zur ersten Preisänderung. Ältere Zeiträume werden immer mit dem damals gültigen Preis gerechnet.</div></div>
+  <div class="sectiontitle">Kaffeevollautomat</div><div class="card">
+    <div class="field"><label>Favorit</label><select id="cfaFav">${opt(COFFEE_DRINKS.map(x => [x[0], x[1]]), S.coffee.fav)}</select></div>
+    <div class="field"><label>Favorit-Stärke (1–5)</label>${num('cfaStr', S.coffee.favStrength || 3)}</div>
+    <div class="field"><label>Favorit-Menge (ml, 0 = Standard)</label>${num('cfaMl', S.coffee.favMl || 0, 70)}</div>
+    <div class="field"><label>Brühvorgang erkennen ab (W)</label>${num('cfaThr', S.coffee.thr || 800, 70)}</div>
+    <div class="note">Der Favorit lässt sich in Schnellaktionen (z. B. „Guten Morgen“) als „Favorit brühen“ auswählen. Die Mess-Steckdose stellst du unter Geräte auf „Nur messen“.</div></div>
   <div class="sectiontitle" id="admWaste">Müllabfuhr</div><div class="card">
     ${WTYPES.map(([k, n, col]) => { const r = (W.rules || []).find(x => x.type === k), nx = r ? ruleDates(r, new Date(new Date().toDateString()), new Date(Date.now() + 400 * 86400000))[0] : null;
       return `<div class="row" data-wr="${k}"><div class="ricon"><i class="wdot big" style="background:${col}"></i></div><div class="rtxt"><b>${n}</b><span>${esc(ruleText(r))}${nx ? ' · nächste ' + esc(fmtD(ymd(nx))) : ''}</span></div><span class="chev">${ic('chev')}</span></div>`; }).join('')}
@@ -4227,7 +4517,8 @@ function bindAdminExtra(el, save) {
   const C = S.climate, W = S.waste;
   const n = (id, f) => { const i = $('#' + id, el); if (i) i.onchange = () => { f(+i.value); saveSettings(); refresh(); }; };
   n('ckOk', v => C.ok = v); n('ckWarn', v => C.warn = v); n('ckUrg', v => C.urgent = v); n('ckDry', v => C.dry = v); n('bWarn', v => S.batWarn = v); n('pIdle', v => S.planIdle = Math.max(0, v));
-  const rz = $('#rzI', el); if (rz) { rz.oninput = () => { rz.style.setProperty('--p', (rz.value - 100) + '%'); $('#rzL', el).textContent = rz.value + ' %'; }; rz.onchange = () => { S.roomZoom = +rz.value; saveSettings(); }; } n('pHigh', v => S.plugHigh = Math.max(1, v));
+  const rz = $('#rzI', el); if (rz) { rz.oninput = () => { rz.style.setProperty('--p', (rz.value - 100) + '%'); $('#rzL', el).textContent = rz.value + ' %'; }; rz.onchange = () => { S.roomZoom = +rz.value; saveSettings(); }; } n('pHigh', v => S.plugHigh = Math.max(1, v)); n('cfaStr', v => S.coffee.favStrength = clamp(Math.round(v), 1, 5)); n('cfaMl', v => S.coffee.favMl = Math.max(0, v)); n('cfaThr', v => S.coffee.thr = Math.max(100, v));
+  const cff = $('#cfaFav', el); if (cff) cff.onchange = e => { S.coffee.fav = e.target.value; S.coffee.favMl = 0; saveSettings(); };
   for (const r of climateRooms()) for (const k of [0, 1]) n(`ckt_${r.id}_${k}`, v => { C.temps[r.id] = C.temps[r.id] || [20, 22]; C.temps[r.id][k] = v; });
   const rule = k => { W.rules = W.rules || []; let r = W.rules.find(x => x.type === k); if (!r) { r = { type: k }; W.rules.push(r); } return r; };
   el.querySelectorAll('[data-wr]').forEach(r => r.onclick = () => openWasteRule(r.dataset.wr));
@@ -4273,7 +4564,7 @@ function seedLog() {
 seedLog();
 for (const d of DEV) if (d.type === 'tv') tvClamp(d);
 buildOverlay();
-devBtn(); layerUi(); replayUi(); roomBar();
+devBtn(); layerUi(); replayUi(); roomBar(); ctlInit();
 renderQuick();
 updateScene();
 window.addEventListener('resize', () => { resize(); fitView(); });
@@ -4293,3 +4584,4 @@ setInterval(simTick, 2000);
 setInterval(() => { if (curTab === 'v-energy') drawChart(); }, 60000);
 requestAnimationFrame(loop);
 if (S.pin) showPad('unlock'); else showPad('setup');
+
