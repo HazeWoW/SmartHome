@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.10.3';
+const VERSION = '0.10.4';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1329,7 +1329,11 @@ const TV_K = 0.55; // Höhen im Schnittmodell gestaucht (Wände sind 1,1 hoch)
 const APP_COL = { 'Netflix': [229, 9, 20], 'YouTube': [255, 40, 60], 'Prime Video': [0, 168, 225], 'Disney+': [30, 70, 210], 'ARD Mediathek': [30, 95, 180], 'ZDFmediathek': [250, 125, 25], 'Joyn': [230, 0, 126], 'Spotify': [29, 185, 84] };
 const FACE_N = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const tvFace = d => FACE_N[d.face] ? d.face : 'S';
-const tvUnder = d => FLOOR.furniture.find(q => d.x >= q[0] - 0.02 && d.x <= q[2] + 0.02 && d.y >= q[1] - 0.02 && d.y <= q[3] + 0.02 && q[4] >= 0.3);
+// Möbel, auf die ein Fernseher passt: Sideboard, Kommode … (keine Betten, Sofas, Schränke)
+const tvCarrier = q => q[4] >= 0.3 && q[4] <= 0.9 && Math.min(q[2] - q[0], q[3] - q[1]) <= 0.75 && Math.max(q[2] - q[0], q[3] - q[1]) >= 0.6;
+const tvUnder = d => FLOOR.furniture.find(q => tvCarrier(q) && d.x >= q[0] - 0.02 && d.x <= q[2] + 0.02 && d.y >= q[1] - 0.02 && d.y <= q[3] + 0.02);
+const rDist = (q, x, y) => Math.hypot(Math.max(q[0] - x, 0, x - q[2]), Math.max(q[1] - y, 0, y - q[3]));
+const rOver = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 function tvGeom(d) {
   const inch = d.tvSize || 55, w = inch * 0.0254 * 0.872, h = inch * 0.0254 * 0.49 * TV_K, dep = 0.07;
   const und = d.mount !== 'wall' ? tvUnder(d) : null;
@@ -1340,20 +1344,32 @@ function tvGeom(d) {
   const stand = lift ? { r: ns ? [d.x - 0.16, d.y - 0.09, d.x + 0.16, d.y + 0.09] : [d.x - 0.09, d.y - 0.16, d.x + 0.09, d.y + 0.16], z1: base, z2: base + lift, col: [40, 43, 50], zone } : null;
   let sb = null;
   if (d.mount !== 'wall' && !und) {
-    const sw = w + 0.3, sd = 0.42, n = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[f], cx = d.x + n[0] * (sd / 2 - 0.06), cy = d.y + n[1] * (sd / 2 - 0.06);
+    const sw = w + 0.3, sd = 0.42, n = FACE_N[f], cx = d.x + n[0] * 0.04, cy = d.y + n[1] * 0.04;
     sb = { r: ns ? [cx - sw / 2, cy - sd / 2, cx + sw / 2, cy + sd / 2] : [cx - sd / 2, cy - sw / 2, cx + sd / 2, cy + sw / 2], z1: 0, z2: base, col: hex('#cfc6b8'), zone, furn: true };
   }
   return { tv, sb, stand, f, und };
 }
-function tvClamp(d, rid) { // bleibt im Raum, nicht in der Wand, auf dem Möbel
-  const g = tvGeom(d);
-  let rs = [g.tv.r, g.sb?.r].filter(Boolean), lim = null;
-  if (g.und) { lim = [g.und[0] + 0.02, g.und[1] + 0.02, g.und[2] - 0.02, g.und[3] - 0.02]; rs = [g.tv.r]; }
-  else { const rm = ROOMS[rid || d.room] || roomAt(d.x, d.y); const dist = q => Math.hypot(Math.max(q[0] - d.x, 0, d.x - q[2]), Math.max(q[1] - d.y, 0, d.y - q[3])); const q = rm ? [...rm.rects].sort((a, b) => dist(a) - dist(b))[0] : null; if (q) lim = [q[0] + 0.16, q[1] + 0.16, q[2] - 0.16, q[3] - 0.16]; }
-  if (!lim) return;
-  const bx = [Math.min(...rs.map(r => r[0])), Math.min(...rs.map(r => r[1])), Math.max(...rs.map(r => r[2])), Math.max(...rs.map(r => r[3]))];
+function tvClamp(d, rid) { // einrasten auf Möbeln, nichts ragt in Wände oder feste Möbel
+  const rm = ROOMS[rid || d.room] || roomAt(d.x, d.y);
+  const inRoom = q => !rm || rm.rects.some(r => (q[0] + q[2]) / 2 >= r[0] && (q[0] + q[2]) / 2 <= r[2] && (q[1] + q[3]) / 2 >= r[1] && (q[1] + q[3]) / 2 <= r[3]);
   const fit = (lo, hi, a, b) => (b - a > hi - lo) ? (lo + hi) / 2 - (a + b) / 2 : a < lo ? lo - a : b > hi ? hi - b : 0;
-  d.x += fit(lim[0], lim[2], bx[0], bx[2]); d.y += fit(lim[1], lim[3], bx[1], bx[3]);
+  const box = rs => [Math.min(...rs.map(r => r[0])), Math.min(...rs.map(r => r[1])), Math.max(...rs.map(r => r[2])), Math.max(...rs.map(r => r[3]))];
+  // 1) festes Möbel in der Nähe → darauf einrasten (Fuß bleibt auf der Fläche)
+  if (d.mount !== 'wall') {
+    const near = FLOOR.furniture.filter(q => tvCarrier(q) && inRoom(q)).map(q => [q, rDist(q, d.x, d.y)]).filter(x => x[1] <= 0.6).sort((a, b) => a[1] - b[1])[0];
+    if (near) { const q = near[0]; d.x = clamp(d.x, q[0] + 0.1, q[2] - 0.1); d.y = clamp(d.y, q[1] + 0.1, q[3] - 0.1); return; }
+  }
+  // 2) sonst: Fernseher + mitgezeichnetes Sideboard im Raum halten
+  const lim = (() => { const dist = q => rDist(q, d.x, d.y); const q = rm ? [...rm.rects].sort((a, b) => dist(a) - dist(b))[0] : null; return q ? [q[0] + 0.16, q[1] + 0.16, q[2] - 0.16, q[3] - 0.16] : null; })();
+  for (let it = 0; it < 4; it++) {
+    const g = tvGeom(d), b = box([g.tv.r, g.sb?.r].filter(Boolean));
+    if (lim) { d.x += fit(lim[0], lim[2], b[0], b[2]); d.y += fit(lim[1], lim[3], b[1], b[3]); }
+    // 3) aus festen Möbeln herausschieben (kürzester Weg)
+    const g2 = tvGeom(d), b2 = box([g2.tv.r, g2.sb?.r].filter(Boolean));
+    const hit = FLOOR.furniture.find(q => q[4] >= 0.1 && rOver(b2, q)); if (!hit) break;
+    const pens = [[hit[2] - b2[0], 1, 0], [b2[2] - hit[0], -1, 0], [hit[3] - b2[1], 0, 1], [b2[3] - hit[1], 0, -1]].sort((a, b) => a[0] - b[0])[0];
+    d.x += pens[1] * (pens[0] + 0.01); d.y += pens[2] * (pens[0] + 0.01);
+  }
 }
 function rotateTv(id) {
   const d = BY[id]; if (!d) return;
@@ -2183,7 +2199,7 @@ function roomCenter(rid) {
   const q = ROOMS[rid].rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a);
   return [(q[0] + q[2]) / 2 + (Math.random() - 0.5) * 0.6, (q[1] + q[3]) / 2 + (Math.random() - 0.5) * 0.6];
 }
-function rebuild() { buildDevices(); buildOverlay(); sim.cons = consumption(); refresh(); if (curTab === 'v-admin') renderAdmin(); }
+function rebuild() { buildDevices(); for (const d of DEV) if (d.type === 'tv') tvClamp(d); buildOverlay(); sim.cons = consumption(); refresh(); if (curTab === 'v-admin') renderAdmin(); }
 
 function editDevice(id) {
   const d = BY[id]; if (!d) return;
@@ -3938,6 +3954,7 @@ function seedLog() {
   for (const [m, t, i, x] of ev.reverse()) LOG.unshift({ t: new Date(base + m * 60000), type: t, icon: i, text: x });
 }
 seedLog();
+for (const d of DEV) if (d.type === 'tv') tvClamp(d);
 buildOverlay();
 devBtn(); roomBar();
 renderQuick();
