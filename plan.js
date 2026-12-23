@@ -196,6 +196,9 @@ const DEVICES = [
   { id: 'sp_sub',  type: 'satellite', name: 'Subwoofer',     room: 'wohnen', x: 9.35, y: 4.6,  brand: 'Sonos', model: 'Sub', parent: 'sp_wz', role: 'sub', st: {} },
   { id: 'sp_sl',   type: 'satellite', name: 'Surround links', room: 'wohnen', x: 6.3,  y: 7.4,  brand: 'Sonos', model: 'Play:1', parent: 'sp_wz', role: 'sl', st: {} },
   { id: 'sp_sr',   type: 'satellite', name: 'Surround rechts', room: 'wohnen', x: 9.4, y: 7.4,  brand: 'Sonos', model: 'Play:1', parent: 'sp_wz', role: 'sr', st: {} },
+  // Demo-Kontakte (Tür/Fenster): zum Ausprobieren, darfst du löschen
+  { id: 'k_tuer',  type: 'contact', name: 'Wohnungstür',  room: 'diele',  x: 2.75, y: 3.35, brand: 'Sonstige', model: 'Kontakt', door: 0, st: { open: false, bat: 92 } },
+  { id: 'k_terr',  type: 'contact', name: 'Terrassentür', room: 'wohnen', x: 6.3,  y: 7.7,  brand: 'Sonstige', model: 'Kontakt', window: 'w_wohnen', st: { open: false, bat: 88 } },
   // Fernseher mit Fire TV Stick
   { id: 'tv_wz',   type: 'tv', name: 'Fernseher',      room: 'wohnen',   x: 8.3,  y: 4.27, brand: 'Amazon', model: 'Fire TV Stick', tvSize: 65, mount: 'sb', face: 'S', st: { on: false, app: '' } },
   { id: 'tv_sz',   type: 'tv', name: 'Fernseher',      room: 'schlafen', x: 9.95, y: 1.95, brand: 'Amazon', model: 'Fire TV Stick', tvSize: 45, mount: 'hsb', face: 'E', st: { on: false, app: '' } },

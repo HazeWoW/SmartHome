@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.10.4';
+const VERSION = '0.11';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -48,6 +48,8 @@ const IC = {
   sub: '<rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
   server: '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/>',
   gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><path d="M12 6v2M6.3 9.3l1.4 1.4M17.7 9.3l-1.4 1.4"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
   euro: '<path d="M17.5 6.5A6.5 6.5 0 1 0 17.5 17.5"/><path d="M4 10.5h9M4 13.5h9"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7c1.9 0 3.5-.6 4.9-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
@@ -140,6 +142,7 @@ function buildDevices() {
     if (o.kwh != null) dev.kwh = o.kwh;
     if (o.parent) dev.parent = o.parent;
     if (o.role) dev.role = o.role;
+    if (o.door !== undefined) dev.door = o.door;
     for (const k of ['tvSize', 'mount', 'face']) if (o[k] != null) dev[k] = o[k];
     if (prev[d.id]) dev.st = prev[d.id].st;
     return dev;
@@ -228,7 +231,9 @@ function log(type, icon, text, t) {
 }
 
 /* ---------------- Zeit & Sonne ---------------- */
+var REPLAY = { on: false, t: 0, play: false, speed: 1 };
 function now() {
+  if (typeof REPLAY !== 'undefined' && REPLAY.on) return new Date(REPLAY.t);
   const d = new Date();
   if (S.testTime.on) { const h = S.testTime.h; d.setHours(Math.floor(h), Math.round((h % 1) * 60), 0, 0); }
   return d;
@@ -294,6 +299,7 @@ function consumption() {
 }
 let dwCycle = 2400, lastTick = Date.now(), wmCycle = 600, coffeeSpike = 0;
 function simTick() {
+  if (REPLAY.on) { lastTick = Date.now(); return; }
   const t = Date.now(), dt = (t - lastTick) / 1000; lastTick = t;
   const nd = now();
   // Solar
@@ -330,9 +336,9 @@ function simTick() {
   }
   // Bewegung / Präsenz
   for (const d of DEV.filter(x => x.type === 'motion')) {
-    if (d.st.motion && t - d._mt > 6000) { d.st.motion = false; }
+    if (d.st.motion && t - d._mt > 6000) { d.st.motion = false; histRec(d.id, { motion: false }); }
     else if (!d.st.motion && Math.random() < 0.012 * dt) {
-      d.st.motion = true; d._mt = t; d.st.last = now();
+      d.st.motion = true; d._mt = t; d.st.last = now(); histRec(d.id, { motion: true });
       ripple(d);
       log('motion', 'motion', `Bewegung erkannt · ${roomName(d.room)}`);
       if (d.room === 'diele' && BY.k_diele) BY.k_diele.st.last = now();
@@ -342,9 +348,10 @@ function simTick() {
   }
   const pr = DEV.find(x => x.type === 'presence');
   if (pr) {
-    if (pr.st.occ && t - pr._pt > 25000) { pr.st.occ = false; log('motion', 'presence', 'HWR wieder frei'); }
-    else if (!pr.st.occ && Math.random() < 0.004 * dt) { pr.st.occ = true; pr._pt = t; pr.st.since = now(); log('motion', 'presence', 'Anwesenheit erkannt · HWR'); }
+    if (pr.st.occ && t - pr._pt > 25000) { pr.st.occ = false; histRec(pr.id, { occ: false }); log('motion', 'presence', 'HWR wieder frei'); }
+    else if (!pr.st.occ && Math.random() < 0.004 * dt) { pr.st.occ = true; pr._pt = t; pr.st.since = now(); histRec(pr.id, { occ: true }); log('motion', 'presence', 'Anwesenheit erkannt · HWR'); }
   }
+  for (const d of DEV) if (d.type === 'plug' && d.st.on) { const lw = d._hw ?? -999; if (Math.abs(d.st.w - lw) > 60 || (d._ht || 0) < t - 300000) { d._hw = d.st.w; d._ht = t; histRec(d.id, { w: Math.round(d.st.w) }); } }
   sim.cons = consumption();
   sim.grid = sim.cons - (sol ? sol.st.out : 0);
   if (typeof checkEvents === 'function') { checkEvents(); runTick(); climateTick(dt); wasteTick(); }
@@ -356,9 +363,11 @@ function simTick() {
 /* ---------------- Gerätesteuerung ---------------- */
 function setDev(id, patch, quiet) {
   const d = BY[id]; if (!d) return;
+  if (REPLAY.on) { toast('Rückblick läuft – Steuern ist pausiert'); return; }
   const was = valText(d);
   if (d.type === 'cover' && 'pos' in patch) { d.st.target = clamp(patch.pos, 0, 100); delete patch.pos; startCover(); }
   Object.assign(d.st, patch);
+  histRec(d.id, patch);
   if (d.type === 'speaker' && ('playing' in patch || 'idx' in patch || 'pos' in patch)) {
     const lead = d.st.group && BY[d.st.group] ? BY[d.st.group] : d;
     if (lead !== d) for (const k of ['playing', 'idx', 'pos']) if (k in patch) lead.st[k] = patch[k];
@@ -403,6 +412,7 @@ function applyAct(d, a) {
   if (k === 'mode') return setDev(d.id, { mode: v }, true);
 }
 function runQuick(q, el) {
+  if (REPLAY.on) return toast('Rückblick läuft – erst beenden');
   for (const [id, a] of Object.entries(q.acts || {})) if (BY[id]) applyAct(BY[id], a);
   log('switch', q.icon, `Schnellaktion „${q.name}“ ausgeführt`);
   toast(`„${q.name}“ ausgeführt`);
@@ -429,8 +439,16 @@ const COS = Math.cos(Math.PI / 6), SIN = 0.58, WALL_H = 1.1;
 const view = { rot: 0, scale: 30, ox: 0, oy: 0 };
 let BOUNDS, DPR = 1, W = 0, H = 0, dirty = true;
 const flashes = {}; // room -> timestamp
-const PV = { show: false, room: null, last: Date.now(), anim: null }; // Grundriss: Geräte zeigen, Raum-Zoom
-let ANIM = false;
+const PV = { show: false, room: null, last: Date.now(), anim: null, layer: '' }; // Grundriss: Geräte zeigen, Raum-Zoom, Ebene
+let ANIM = false, FOCUS = null;
+const BOX_ROOMS = new WeakMap();
+function boxRooms(b) { // Räume, an die ein Bauteil grenzt (Wände: beide Seiten)
+  let r = BOX_ROOMS.get(b); if (r) return r;
+  r = new Set(); const e = b.wall || b.glass || b.rollo ? 0.2 : 0, q = b.r;
+  for (const rm of FLOOR.rooms) for (const x of rm.rects) if (e ? (q[0] - e < x[2] && q[2] + e > x[0] && q[1] - e < x[3] && q[3] + e > x[1]) : ((q[0] + q[2]) / 2 >= x[0] && (q[0] + q[2]) / 2 <= x[2] && (q[1] + q[3]) / 2 >= x[1] && (q[1] + q[3]) / 2 <= x[3])) r.add(rm.id);
+  BOX_ROOMS.set(b, r); return r;
+}
+const dimTo = () => SCENE.day > 0.5 && S.style === 'modern' ? [238, 242, 247] : [8, 10, 16];
 
 (function bounds() {
   let x1 = 1e9, y1 = 1e9, x2 = -1e9, y2 = -1e9;
@@ -787,14 +805,15 @@ function drawBox(b, L, override) {
   const alpha = override?.alpha ?? 1;
   const col = override?.col || boxBase(b);
   const top = b.wall ? 1.08 : 1, fx = 0.84, fy = 0.7;
-  const c = f => rgb(shade(col, f, cx, cy, b.zone, L), alpha);
+  const dim = FOCUS && !boxRooms(b).has(FOCUS), dt0 = dim ? dimTo() : null;
+  const c = f => { const v = shade(col, f, cx, cy, b.zone, L); return rgb(dim ? mixC(v, dt0, 0.5) : v, alpha); };
   poly([projR(X2, Y1, z1), projR(X2, Y2, z1), projR(X2, Y2, z2), projR(X2, Y1, z2)], c(fx));
   poly([projR(X1, Y2, z1), projR(X2, Y2, z1), projR(X2, Y2, z2), projR(X1, Y2, z2)], c(fy));
   poly([projR(X1, Y1, z2), projR(X2, Y1, z2), projR(X2, Y2, z2), projR(X1, Y2, z2)], c(top));
   if (T.strip && b.wall && b.full) {
     const [x1, y1, x2, y2] = b.r, z = z2 + 0.01;
     const pts = b.horiz ? [proj(x1, (y1 + y2) / 2, z), proj(x2, (y1 + y2) / 2, z)] : [proj((x1 + x2) / 2, y1, z), proj((x1 + x2) / 2, y2, z)];
-    tube(pts, hex(neonOf(b.room)), flick(b.room || 'x', performance.now()));
+    tube(pts, hex(neonOf(b.room)), flick(b.room || 'x', performance.now()) * (FOCUS ? (boxRooms(b).has(FOCUS) ? 1.35 : 0.35) : 1));
   }
   if (T.edges) {
     const ec = b.wall ? T.edges.wall : b.rollo ? T.edges.rollo : b.glass ? T.edges.glass : T.edges.furn;
@@ -837,6 +856,7 @@ function gridLines(rm, step, col, a, dirs = 'xy') {
 
 function render() {
   dirty = false;
+  FOCUS = PV.room && !editMode && ROOMS[PV.room] ? PV.room : null;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const [st, sb] = skyColors();
   const gr = ctx.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, st); gr.addColorStop(1, sb);
@@ -924,8 +944,11 @@ function render() {
     }
     ctx.restore();
   }
-  // Heizung / Bewegung als Raumtönung
+  // Ebenen-Einfärbung
   let anim = false;
+  drawLayer();
+  if (FOCUS) { const dc = dimTo(); for (const rm of FLOOR.rooms) if (rm.id !== FOCUS) roomFill(rm, rgb(dc), 0.5); }
+  // Heizung / Bewegung als Raumtönung
   for (const d of DEV) if (d.type === 'thermostat' && isOn(d) && ROOMS[d.room]) { anim = true; roomFill(ROOMS[d.room], T.heat, 0.075 + 0.045 * Math.sin(tnow / 650 + d.x)); }
   for (const rid of warnRooms()) if (ROOMS[rid]) { anim = true; roomFill(ROOMS[rid], '#ff8a1a', 0.06 + 0.07 * (0.5 + 0.5 * Math.sin(tnow / 520))); }
   if (drawFloorFx(tnow)) anim = true;
@@ -961,6 +984,7 @@ function render() {
   }
   items.sort((a, b) => a.d - b.d);
   for (const it of items) { drawBox(it.b, L, it.o); if (it.tv) tvScreen(it.tv, it.b, L); }
+  if (drawContacts(tnow)) anim = true;
   if (editMode) for (const d of DEV) if (d.type === 'tv' && !d.hidden) { // Richtungspfeil vor dem Bildschirm
     const n = FACE_N[tvFace(d)], px = -n[1], py = n[0], g = tvGeom(d), w = Math.min(0.45, g.tv.tvw / 3), x0 = d.x + n[0] * 0.25, y0 = d.y + n[1] * 0.25, hx = x0 + n[0] * 0.45, hy = y0 + n[1] * 0.45;
     const P = (x, y) => proj(x, y, 0.02);
@@ -968,12 +992,22 @@ function render() {
     ctx.save(); ctx.beginPath(); ctx.moveTo(...pts[0]); for (const q of pts) ctx.lineTo(...q); ctx.closePath(); ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.strokeStyle = 'rgba(47,124,246,.95)'; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke(); ctx.restore();
   }
 
-  if (PV.room && !editMode && ROOMS[PV.room]) { // andere Räume abdunkeln
-    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H);
-    for (const q of ROOMS[PV.room].rects) { const p = rectPath(q, 0); ctx.moveTo(...p[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...p[i]); ctx.closePath(); }
-    ctx.fillStyle = SCENE.day > 0.5 && S.style === 'modern' ? 'rgba(235,240,246,.58)' : 'rgba(6,8,14,.42)'; ctx.fill('evenodd'); ctx.restore();
+  if (FOCUS) { // Wände des gewählten Raums hervorheben
+    const age = (tnow - (PV.selT || 0)) / 1000, boost = age < 1.2 ? 1 + 2.2 * Math.exp(-age * 3.2) : 1;
+    if (age < 1.2) anim = true;
+    const col = S.style === 'cyber' ? mixC(hex(neonOf(FOCUS)), [255, 255, 255], 0.25) : S.style === 'steam' ? [236, 196, 100] : [70, 150, 255];
+    ctx.save(); ctx.lineCap = 'round';
+    for (const b of BOXES) if (b.wall && b.full && boxRooms(b).has(FOCUS)) {
+      const [x1, y1, x2, y2] = b.r, z = b.z2 + 0.01;
+      const pts = b.horiz ? [proj(x1, (y1 + y2) / 2, z), proj(x2, (y1 + y2) / 2, z)] : [proj((x1 + x2) / 2, y1, z), proj((x1 + x2) / 2, y2, z)];
+      ctx.beginPath(); ctx.moveTo(...pts[0]); ctx.lineTo(...pts[1]);
+      ctx.strokeStyle = rgb(col, 0.22 * boost); ctx.lineWidth = clamp(view.scale / 9, 3, 9) * boost; ctx.stroke();
+      ctx.strokeStyle = rgb(mixC(col, [255, 255, 255], 0.4), Math.min(1, 0.85 * boost)); ctx.lineWidth = clamp(view.scale / 28, 1.2, 3); ctx.stroke();
+    }
+    ctx.restore();
   }
   if (drawTopFx(tnow, L)) anim = true;
+  drawLayerLabels();
   if (!PV.room && S.wxShow !== false && drawWeather(tnow)) anim = true; else if (PV.room || S.wxShow === false) { WXP.t = 0; wxChip(null); }
   placeOverlay();
   ANIM = anim;
@@ -1015,6 +1049,7 @@ function placeOverlay() {
     el.style.transform = `translate(${x}px,${y}px) translate(-50%,-${bs / 2}px)`;
     el.style.setProperty('--bs', bs + 'px');
     el.classList.toggle('small', !showVal);
+    if (d.id === camPopId) camPopPos(d, x, y, bs);
     if (d._rot) { d._rot.style.transform = `translate(${x + bs * 0.8}px,${y - bs * 0.55}px) translate(-50%,-50%)`; d._rot.classList.toggle('hidden', d.hidden); }
   }
   updateBadges();
@@ -1103,6 +1138,7 @@ wrap.addEventListener('pointerdown', e => {
   if (ptrs.size === 1) {
     const bid = e.target.closest('.badge')?.dataset.id;
     G = { sx: e.clientX, sy: e.clientY, ox: view.ox, oy: view.oy, moved: false, t: Date.now(), bid, long: false };
+    if (!editMode && !REPLAY.on && bid && (BY[bid]?.type === 'light' || BY[bid]?.type === 'cover')) { const d = BY[bid]; G.adj = { id: bid, v0: d.type === 'light' ? (d.st.on ? d.st.bri : 0) : Math.round(d.st.pos) }; }
     if (editMode && bid) {
       const d = BY[bid], rect = wrap.getBoundingClientRect(), p = proj(d.x, d.y, badgeZ(d));
       G.drag = { id: bid, dx: e.clientX - rect.left - p[0], dy: e.clientY - rect.top - p[1] };
@@ -1126,8 +1162,9 @@ wrap.addEventListener('pointermove', e => {
   const rect = wrap.getBoundingClientRect();
   if (ptrs.size === 1 && !G.pinch) {
     const dx = e.clientX - G.sx, dy = e.clientY - G.sy;
-    if (!G.moved && Math.hypot(dx, dy) > 8) { G.moved = true; clearTimeout(G.timer); }
+    if (!G.moved && Math.hypot(dx, dy) > 8) { G.moved = true; clearTimeout(G.timer); if (G.adj && Math.abs(dy) > Math.abs(dx)) G.adjOn = true; }
     if (!G.moved) return;
+    if (G.adjOn) { adjustDrag(G, dy); return; }
     if (G.swipe == null) G.swipe = !!(PV.room && !editMode && !G.drag && Math.abs(dx) > Math.abs(dy) * 1.2);
     if (G.swipe) return;
     if (G.drag) {
@@ -1153,6 +1190,7 @@ function endPtr(e) {
   if (!G) return;
   if (ptrs.size === 0) {
     clearTimeout(G.timer);
+    if (G.adjOn) { adjustEnd(G); G = null; return; }
     if (G.drag && G.moved && G.drag.ok) {
       const d = BY[G.drag.id];
       S.devices[d.id] = Object.assign(S.devices[d.id] || {}, { x: +d.x.toFixed(2), y: +d.y.toFixed(2) });
@@ -1205,6 +1243,7 @@ function hitRoom(cx, cy) {
   return roomAt(x, y);
 }
 function onTap(g) {
+  if (REPLAY.on && !editMode) { if (g.bid || hitRoom(g.sx, g.sy)) toast('Rückblick läuft – Steuern ist pausiert'); return; }
   if (editMode) {
     if (g.bid) { editDevice(g.bid); return; }
     if (placing) {
@@ -1220,9 +1259,11 @@ function onTap(g) {
   }
   if (g.bid) {
     const d = BY[g.bid];
+    if (d.type === 'camera') { camPop(camPopId === d.id ? null : d.id); return; }
     if (['light', 'switch', 'plug', 'cover', 'speaker'].includes(d.type)) toggleDev(d); else openDevice(d);
     return;
   }
+  if (camPopId) { camPop(null); return; }
   const rm = hitRoom(g.sx, g.sy);
   if (rm) { if (PV.room !== rm.id) zoomRoom(rm.id); }
   else if (PV.room) overview();
@@ -1244,6 +1285,238 @@ function openThemePicker() {
   }));
 }
 
+/* ---------- Tages-Rückblick ---------- */
+const HIST_LS = 'wohnwerk.hist.v1', HKEYS = ['on', 'bri', 'color', 'fx', 'pos', 'target', 'playing', 'vol', 'app', 'mode', 'motion', 'occ', 'open', 'w'];
+let HIST = []; try { HIST = JSON.parse(localStorage.getItem(HIST_LS) || '[]'); } catch (e) { HIST = []; }
+let histSaveT = 0;
+function histRec(id, patch) {
+  if (REPLAY.on) return;
+  const p = {}; let n = 0; for (const k of HKEYS) if (k in patch) { p[k] = patch[k]; n++; } if (!n) return;
+  HIST.push({ t: Date.now(), id, p });
+  if (Date.now() - histSaveT > 15000) { histSaveT = Date.now(); const cut = Date.now() - 2 * 86400000; HIST = HIST.filter(e => e.t > cut).slice(-4000); try { localStorage.setItem(HIST_LS, JSON.stringify(HIST)); } catch (e) {} }
+}
+let DEMO_C = null;
+function demoDay() { // erfundener Tagesablauf für die Demo: gestern und heute, nur bis jetzt
+  const key = new Date().toDateString() + Math.floor(Date.now() / 60000); if (DEMO_C && DEMO_C.k === key) return DEMO_C.v;
+  const out = [];
+  for (const back of [1, 0]) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() - back); const T = (h, m) => d0.getTime() + (h * 60 + m) * 60000;
+  const ev = [[6, 40, 's_bad', { on: true }], [6, 41, 'm_bad', { motion: true }], [6, 42, 'm_bad', { motion: false }], [6, 45, 'sp_bad', { playing: true }], [6, 50, 'l_ess', { on: true, bri: 80 }],
+    [6, 55, 'm_diele', { motion: true }], [6, 56, 'm_diele', { motion: false }], [7, 15, 's_bad', { on: false }], [7, 16, 'sp_bad', { playing: false }], [7, 20, 'c_wz', { pos: 100 }], [7, 25, 'c_kind', { pos: 100 }],
+    [7, 35, 'p_kaffee', { w: 1250 }], [7, 37, 'p_kaffee', { w: 3 }], [7, 50, 'l_ess', { on: false }], [8, 5, 'm_diele', { motion: true }], [8, 6, 'm_diele', { motion: false }], [8, 10, 'k_tuer', { open: true }], [8, 11, 'k_tuer', { open: false }],
+    [8, 30, 'c_sz', { pos: 100 }], [9, 0, 'p_wm', { w: 1950 }], [9, 12, 'p_wm', { w: 260 }], [10, 15, 'p_wm', { w: 2 }], [12, 30, 'k_terr', { open: true }], [12, 50, 'k_terr', { open: false }], [13, 0, 'pr_hwr', { occ: true }], [13, 6, 'pr_hwr', { occ: false }],
+    [16, 40, 'k_tuer', { open: true }], [16, 41, 'k_tuer', { open: false }], [16, 42, 'm_diele', { motion: true }], [16, 43, 'm_diele', { motion: false }], [16, 50, 'l_steh', { on: true, bri: 60 }], [17, 30, 'sp_kind', { playing: true }], [18, 20, 'sp_kind', { playing: false }],
+    [18, 30, 's_kueche', { on: true }], [19, 10, 's_kueche', { on: false }], [19, 15, 'p_spuel', { w: 1950 }], [19, 30, 'p_spuel', { w: 50 }], [20, 0, 'tv_wz', { on: true, app: 'Netflix' }], [20, 0, 'sp_wz', { playing: true }], [20, 2, 'l_wz', { on: true, bri: 30 }],
+    [20, 5, 'c_wz', { pos: 0 }], [20, 10, 'c_kind', { pos: 0 }], [20, 20, 'p_spuel', { w: 1800 }], [20, 45, 'p_spuel', { w: 1 }], [21, 0, 'c_sz', { pos: 0 }], [22, 40, 'tv_wz', { on: false, app: '' }], [22, 40, 'sp_wz', { playing: false }],
+    [22, 42, 'l_wz', { on: false }], [22, 43, 'l_steh', { on: false }], [22, 45, 'l_sz', { on: true, bri: 40 }], [23, 5, 'l_sz', { on: false }], [23, 6, 'l_nacht', { on: true, bri: 20 }], [23, 20, 'l_nacht', { on: false }]];
+  for (const [h, m, id, p] of ev) if (BY[id] && T(h, m) <= Date.now()) out.push({ t: T(h, m), id, p });
+  }
+  DEMO_C = { k: key, v: out }; return out;
+}
+const repStart = () => Date.now() - 24 * 3600000;
+const repEvents = () => [...demoDay(), ...HIST.filter(e => e.t >= Date.now() - 48 * 3600000)];
+function stateAt(t) {
+  const st = {};
+  for (const d of DEV) {
+    const def = DEVICES.find(x => x.id === d.id) || d;
+    const b = deep(def.st || d.st || {});
+    if ('on' in b && d.type !== 'plug') b.on = false; if ('playing' in b) b.playing = false; if ('motion' in b) b.motion = false; if ('occ' in b) b.occ = false; if ('open' in b) b.open = false;
+    if (d.type === 'cover') { b.pos = 0; b.target = 0; } if (d.type === 'plug') b.w = d.watt ? 0 : 1; if (d.type === 'tv') { b.on = false; b.app = ''; }
+    if (d.type === 'speaker') b.group = d._live?.group ?? null;
+    st[d.id] = b;
+  }
+  const evs = repEvents().filter(e => e.t <= t).sort((a, b) => a.t - b.t);
+  for (const e of evs) if (st[e.id]) { Object.assign(st[e.id], e.p); if (e.p.pos != null) st[e.id].target = e.p.pos; }
+  for (const d of DEV) if (d.type === 'solar') Object.assign(st[d.id], { pv: Math.round(pvAt(new Date(t))), out: 200, soc: d._live?.soc ?? 46 });
+  return st;
+}
+function replayApply() {
+  const st = stateAt(REPLAY.t);
+  for (const d of DEV) d.st = Object.assign(d.st && d.st._rp ? d.st : { _rp: true }, st[d.id]);
+  updateScene(); sim.cons = consumption(); dirty = true; refresh(); replayBar();
+}
+function startReplay() {
+  if (REPLAY.on) return;
+  if (PV.room) { PV.room = null; roomBar(); animateView(fitTarget()); }
+  if (editMode) stopEdit();
+  camPop(null);
+  for (const d of DEV) d._live = d.st;
+  REPLAY.on = true; REPLAY.t = Date.now() - 3 * 3600000; REPLAY.play = false;
+  for (const d of DEV) d.st = { _rp: true };
+  replayApply(); replayUi();
+}
+function stopReplay() {
+  if (!REPLAY.on) return;
+  REPLAY.on = false; REPLAY.play = false;
+  for (const d of DEV) if (d._live) { d.st = d._live; delete d._live; }
+  updateScene(); sim.cons = consumption(); dirty = true; refresh(); replayUi();
+}
+setInterval(() => {
+  if (!REPLAY.on || !REPLAY.play) return;
+  PV.last = Date.now();
+  REPLAY.t = Math.min(Date.now(), REPLAY.t + 60000 * 2.5 * REPLAY.speed);
+  if (REPLAY.t >= Date.now()) REPLAY.play = false;
+  replayApply();
+}, 100);
+function replayUi() {
+  let b = $('#repBtn');
+  if (!b) { b = document.createElement('button'); b.className = 'round'; b.id = 'repBtn'; b.setAttribute('aria-label', 'Tages-Rückblick'); ($('#layBtn') || $('#devBtn')).after(b); b.onclick = () => REPLAY.on ? stopReplay() : startReplay(); }
+  b.innerHTML = ic('history'); b.classList.toggle('active', REPLAY.on);
+  wrap.classList.toggle('replaying', REPLAY.on);
+  let bar = $('#repBar');
+  if (!bar) {
+    bar = document.createElement('div'); bar.id = 'repBar'; bar.className = 'roombar repbar hidden'; wrap.appendChild(bar);
+    bar.innerHTML = `<div class="rb-top"><b class="rp-t" id="rpT"></b><span class="sub" id="rpS"></span><button class="rp-x" id="rpX" aria-label="Rückblick beenden">${ic('x')}</button></div>
+      <input type="range" id="rpR" min="0" max="1000" value="0"><div class="rp-ticks" id="rpK"></div>
+      <div class="rb-act"><button id="rpP"></button><button id="rpSp"></button><button id="rpNow">${ic('clock')}Jetzt</button></div>`;
+    $('#rpX', bar).onclick = () => stopReplay();
+    const r = $('#rpR', bar);
+    r.oninput = () => { REPLAY.play = false; PV.last = Date.now(); REPLAY.t = repStart() + 24 * 3600000 * r.value / 1000; replayApply(); };
+    $('#rpP', bar).onclick = () => { if (REPLAY.t >= Date.now() - 60000) REPLAY.t = repStart(); REPLAY.play = !REPLAY.play; PV.last = Date.now(); replayBar(); };
+    $('#rpSp', bar).onclick = () => { REPLAY.speed = REPLAY.speed === 1 ? 3 : REPLAY.speed === 3 ? 0.4 : 1; replayBar(); };
+    $('#rpNow', bar).onclick = () => stopReplay();
+  }
+  bar.classList.toggle('hidden', !REPLAY.on);
+  if (REPLAY.on) replayBar();
+}
+function replayBar() {
+  const bar = $('#repBar'); if (!bar || !REPLAY.on) return;
+  const st0 = repStart(), span = 24 * 3600000, k = (REPLAY.t - st0) / span;
+  const r = $('#rpR', bar); if (document.activeElement !== r) r.value = Math.round(k * 1000); r.style.setProperty('--p', k * 100 + '%');
+  const rt = new Date(REPLAY.t); $('#rpT', bar).textContent = (rt.toDateString() === new Date().toDateString() ? 'Heute ' : 'Gestern ') + hhmm(rt);
+  const evs = repEvents().filter(e => e.t <= REPLAY.t && e.t > REPLAY.t - 20 * 60000).sort((a, b) => b.t - a.t);
+  const e = evs[0]; $('#rpS', bar).textContent = e ? `${hhmm(new Date(e.t))} ${BY[e.id].name}${e.p.on === true || e.p.playing === true || e.p.open === true || e.p.motion === true ? ' an' : e.p.on === false || e.p.playing === false || e.p.open === false ? ' aus' : ''}` : 'Rückblick · Steuern pausiert';
+  $('#rpP', bar).innerHTML = ic(REPLAY.play ? 'pause' : 'play') + (REPLAY.play ? 'Pause' : 'Abspielen');
+  $('#rpSp', bar).textContent = REPLAY.speed === 1 ? 'Tempo 1×' : REPLAY.speed === 3 ? 'Tempo 3×' : 'Tempo ½×';
+  const K = $('#rpK', bar), kk = Math.floor(Date.now() / 300000); if (K._d !== kk) { K._d = kk; K.innerHTML = repEvents().filter(e => e.t >= st0).sort((a, b) => a.t - b.t).filter((e, i, a) => i === 0 || Math.abs(e.t - a[i - 1].t) > 600000).map(e => `<i style="left:${(e.t - st0) / span * 100}%"></i>`).join(''); }
+}
+
+/* ---------- Türen & Fenster mit Kontakt ---------- */
+const doorName = i => { const d = FLOOR.doors[i]; if (!d) return 'Tür'; const mx = (d.a[0] + d.b[0]) / 2, my = (d.a[1] + d.b[1]) / 2, h = d.a[1] === d.b[1]; const r1 = roomAt(mx + (h ? 0 : -0.3), my + (h ? -0.3 : 0)), r2 = roomAt(mx + (h ? 0 : 0.3), my + (h ? 0.3 : 0)); return d.main ? 'Wohnungstür' : `Tür ${r1?.name || ''} – ${r2?.name || ''}`; };
+const OPEN = {};
+function drawLeaf(a, ux, uy, len, thick, z1, z2, col, alpha) {
+  const vx = -uy * thick, vy = ux * thick, P = [[a[0], a[1]], [a[0] + ux * len, a[1] + uy * len], [a[0] + ux * len + vx, a[1] + uy * len + vy], [a[0] + vx, a[1] + vy]];
+  const faces = [];
+  for (let i = 0; i < 4; i++) { const p = P[i], q = P[(i + 1) % 4], [X1, Y1] = rot(...p), [X2, Y2] = rot(...q); faces.push({ d: (X1 + X2 + Y1 + Y2) / 2, pts: [projR(X1, Y1, z1), projR(X2, Y2, z1), projR(X2, Y2, z2), projR(X1, Y1, z2)], f: 0.75 + 0.1 * i }); }
+  faces.sort((x, y) => x.d - y.d);
+  ctx.save(); ctx.globalAlpha = alpha;
+  for (const f of faces) poly(f.pts, rgb(shade(col, f.f, a[0], a[1], zoneAt(a[0] + ux * 0.3, a[1] + uy * 0.3), [])));
+  poly(P.map(p => proj(p[0], p[1], z2)), rgb(shade(col, 1.05, a[0], a[1], null, [])));
+  ctx.restore();
+}
+function drawContacts(tn) {
+  let anim = false;
+  for (const d of DEV) if (d.type === 'contact' && !d.hidden && (d.door != null || d.window)) {
+    const want = d.st.open ? 1 : 0, cur = OPEN[d.id] ?? want, nx = cur + (want - cur) * 0.18;
+    OPEN[d.id] = Math.abs(nx - want) < 0.01 ? want : nx; if (OPEN[d.id] !== want) anim = true;
+    const k = OPEN[d.id];
+    let a, b, door = d.door != null, w = null;
+    if (door) { const dd = FLOOR.doors[d.door]; if (!dd) continue; a = dd.a; b = dd.b; }
+    else { w = FLOOR.walls.find(x => x.id === d.window); if (!w) continue; a = w.a; b = w.b; if (k <= 0.001) continue; if (w.kind === 'glassdoor') { const L = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L; b = [a[0] + ux * Math.min(0.9, L), a[1] + uy * Math.min(0.9, L)]; } else { const L = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L; b = [a[0] + ux * Math.min(0.6, L), a[1] + uy * Math.min(0.6, L)]; } }
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+    // in welchen Raum schwenkt sie? zu dem Raum, dem der Kontakt zugeordnet ist
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, nA = [-uy, ux], side = (roomAt(mx + nA[0] * 0.4, my + nA[1] * 0.4)?.id === d.room) ? 1 : -1;
+    const ang = (door ? 78 : 42) * Math.PI / 180 * k * side, ca = Math.cos(ang), sa = Math.sin(ang), rx = ux * ca - uy * sa, ry = ux * sa + uy * ca;
+    const dimC = c => FOCUS && d.room !== FOCUS ? mixC(c, dimTo(), 0.55) : c;
+    if (door) drawLeaf(a, rx, ry, L * 0.96, 0.05, 0, WALL_H * 0.92, dimC(S.style === 'cyber' ? [40, 44, 58] : [181, 154, 120]), 1);
+    else drawLeaf(a, rx, ry, L, 0.04, w.kind === 'glassdoor' ? 0.02 : 0.58, WALL_H * 0.97, dimC(T.glass(1 - SCENE.day)), FOCUS && d.room !== FOCUS ? 0.35 : 0.6);
+  }
+  return anim;
+}
+
+/* ---------- Kamera-Vorschau im Grundriss ---------- */
+let camPopId = null;
+function camPop(id) {
+  camPopId = id; let el = $('#camPop');
+  if (!el) { el = document.createElement('div'); el.id = 'camPop'; el.className = 'campop hidden'; overlay.appendChild(el); }
+  if (!id) { el.classList.add('hidden'); return; }
+  const d = BY[id];
+  el.innerHTML = `<div class="cp-h"><b>${esc(d.name)}</b><span class="cp-live">● ${d.st.online ? 'Live · Demo' : 'Offline'}</span><button class="cp-x" aria-label="Schließen">${ic('x')}</button></div>
+    <div class="cp-img ${d.st.online ? '' : 'off'}"><i class="cp-scan"></i><span class="cp-ts" id="cpTs"></span><em>${d.st.online ? 'Kamerabild kommt mit Home Assistant' : 'Kamera offline'}</em></div>
+    <div class="cp-f"><span>${d.st.last ? 'Letztes Ereignis ' + hhmm(d.st.last) : 'Keine Ereignisse'}</span><button class="cp-d">Details</button></div>`;
+  el.classList.remove('hidden');
+  $('.cp-x', el).onclick = e => { e.stopPropagation(); camPop(null); };
+  $('.cp-d', el).onclick = e => { e.stopPropagation(); camPop(null); openDevice(d); };
+  el.onpointerdown = e => e.stopPropagation();
+  dirty = true;
+}
+function camPopPos(d, x, y, bs) {
+  const el = $('#camPop'); if (!el || el.classList.contains('hidden')) return;
+  const w = 220, left = clamp(x - w / 2, 8, W - w - 8), top = y - bs - 170 < 8 ? y + bs * 0.7 : y - bs - 160;
+  el.style.transform = `translate(${left}px,${top}px)`;
+  const ts = $('#cpTs', el); if (ts) ts.textContent = new Date().toLocaleTimeString('de-DE');
+}
+
+/* ---------- Lampen dimmen / Rollos fahren durch Ziehen am Knopf ---------- */
+function adjVal(g, dy) { return clamp(Math.round(g.adj.v0 - dy * 0.6), 0, 100); }
+function adjBubble(d, txt) {
+  let el = $('#adjBub'); if (!el) { el = document.createElement('div'); el.id = 'adjBub'; el.className = 'adjbub'; overlay.appendChild(el); }
+  if (!d) { el.style.display = 'none'; return; }
+  const [x, y] = proj(d.x, d.y, badgeZ(d)); el.style.display = 'block'; el.textContent = txt;
+  el.style.transform = `translate(${x}px,${y - 46}px) translate(-50%,-100%)`;
+}
+function adjustDrag(g, dy) {
+  const d = BY[g.adj.id], v = adjVal(g, dy); g.adj.v = v; PV.last = Date.now();
+  if (d.type === 'light') { if (v <= 0) setDev(d.id, { on: false }, true); else setDev(d.id, { on: true, bri: Math.max(1, v) }, true); adjBubble(d, v <= 0 ? 'Aus' : v + ' %'); }
+  else { d.st.target = v; d.st.pos = v; refresh(); adjBubble(d, v >= 100 ? 'Offen' : v <= 0 ? 'Zu' : v + ' % offen'); }
+}
+function adjustEnd(g) {
+  const d = BY[g.adj.id], v = g.adj.v ?? g.adj.v0; adjBubble(null);
+  if (d.type === 'light') { const was = d.st.on; d.st.on = !was; setDev(d.id, v <= 0 ? { on: false } : { on: true, bri: Math.max(1, v) }); }
+  else { d.st.target = -1; setDev(d.id, { pos: v }); }
+}
+
+/* ---------- Ebenen: Temperatur, Luftfeuchte, Strom, Licht ---------- */
+const LAYERS = [['', 'Normal', 'grid'], ['temp', 'Temperatur', 'thermo'], ['hum', 'Luftfeuchte', 'drop'], ['power', 'Strom', 'bolt'], ['light', 'Licht', 'bulb']];
+const lerpStops = (stops, v) => { if (v <= stops[0][0]) return stops[0][1]; for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) { const [a, ca] = stops[i - 1], [b, cb] = stops[i]; return mixC(ca, cb, (v - a) / (b - a)); } return stops[stops.length - 1][1]; };
+const LSTOP = {
+  temp: [[16, [60, 120, 255]], [19, [60, 200, 230]], [21.5, [60, 200, 110]], [24, [250, 200, 40]], [27, [240, 70, 50]]],
+  hum: [[30, [240, 150, 40]], [40, [150, 210, 90]], [55, [60, 200, 120]], [65, [60, 160, 240]], [75, [120, 80, 230]]],
+  power: [[0, [70, 190, 120]], [100, [170, 210, 70]], [400, [250, 190, 40]], [1200, [240, 70, 50]]],
+};
+function roomPower(rid) { let w = 0; for (const d of DEV) if (!d.hidden && devRoom(d) === rid) { if (d.type === 'plug' || d.type === 'meter') w += d.st.on === false ? 0 : (d.st.w || 0); if (d.type === 'light' && d.st.on) w += 1 + 8.5 * d.st.bri / 100; if (d.type === 'switch' && d.st.on) w += d.watt || 15; if (d.type === 'tv' && d.st.on) w += 3; } return w; }
+function layerVal(rid) {
+  const L0 = PV.layer, rm = ROOMS[rid]; if (!rm || rm.outdoor) return null;
+  if (L0 === 'temp') { const c = roomClimate(rid); return c.t == null ? null : { v: c.t, txt: fmt1(c.t) + '°' }; }
+  if (L0 === 'hum') { const c = roomClimate(rid); return c.h == null ? null : { v: c.h, txt: c.h + ' %' }; }
+  if (L0 === 'power') { const w = roomPower(rid); return { v: w, txt: fmtW(w) }; }
+  if (L0 === 'light') { const ls = DEV.filter(d => (d.type === 'light' || d.type === 'switch') && !d.hidden && devRoom(d) === rid), on = ls.filter(d => d.st.on); return ls.length ? { v: on.length / ls.length, txt: on.length ? on.length + ' an' : 'aus', on: on.length } : null; }
+  return null;
+}
+function drawLayer() {
+  if (!PV.layer) return;
+  for (const rm of FLOOR.rooms) {
+    const v = layerVal(rm.id); if (!v) continue;
+    if (PV.layer === 'light') { if (v.on) roomFill(rm, '#ffd25a', 0.2 + 0.35 * v.v); else roomFill(rm, '#10141c', 0.35); continue; }
+    roomFill(rm, rgb(lerpStops(LSTOP[PV.layer], v.v)), 0.5);
+  }
+}
+function drawLayerLabels() {
+  if (!PV.layer) return;
+  for (const rm of FLOOR.rooms) {
+    if (FOCUS && rm.id !== FOCUS) continue;
+    const v = layerVal(rm.id); if (!v) continue;
+    const q = rm.rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a), p = proj((q[0] + q[2]) / 2, (q[1] + q[3]) / 2, 0.05);
+    pill(p[0], p[1], `${rm.name} · ${v.txt}`, 'rgba(15,20,30,.78)', '#fff');
+  }
+}
+function layerUi() {
+  let b = $('#layBtn');
+  if (!b) { b = document.createElement('button'); b.className = 'round'; b.id = 'layBtn'; b.setAttribute('aria-label', 'Ebenen'); $('#devBtn').after(b); b.onclick = () => openLayers(); }
+  b.innerHTML = ic('layers'); b.classList.toggle('active', !!PV.layer);
+  let lg = $('#layLegend');
+  if (!lg) { lg = document.createElement('div'); lg.id = 'layLegend'; lg.className = 'laylegend hidden'; wrap.appendChild(lg); lg.onclick = () => openLayers(); }
+  lg.classList.toggle('hidden', !PV.layer);
+  if (!PV.layer) return;
+  const n = LAYERS.find(x => x[0] === PV.layer);
+  if (PV.layer === 'light') lg.innerHTML = `<b>${ic(n[2])}${n[1]}</b><span class="lgl"><i style="background:#ffd25a"></i>an <i style="background:#2a2f3a"></i>aus</span>`;
+  else { const st = LSTOP[PV.layer], unit = PV.layer === 'temp' ? '°' : PV.layer === 'hum' ? ' %' : ' W'; lg.innerHTML = `<b>${ic(n[2])}${n[1]}</b><div class="lgbar" style="background:linear-gradient(90deg,${st.map(x => rgb(x[1])).join(',')})"></div><span class="lgr"><em>${st[0][0]}${unit}</em><em>${st[st.length - 1][0]}${unit}</em></span>`; }
+}
+function openLayers() {
+  openSheet(shead('layers', 'Ebenen', 'Grundriss einfärben') + `<div class="themes">${LAYERS.map(([k, n, i]) => `<button class="themecard ${PV.layer === k ? 'on' : ''}" data-ly="${k}"><span class="lyic">${ic(i)}</span><b>${n}</b><span>${{ '': 'Normale Ansicht', temp: 'Blau = kalt, Rot = warm', hum: 'Orange = trocken, Blau = feucht', power: 'Verbrauch je Raum jetzt', light: 'Wo brennt Licht?' }[k]}</span></button>`).join('')}</div>`,
+    r => r.querySelectorAll('[data-ly]').forEach(b => b.onclick = () => { PV.layer = b.dataset.ly; PV.last = Date.now(); layerUi(); dirty = true; closeSheet(); }));
+}
+
 /* ---------- Grundriss: Ansicht, Raum-Zoom, Raumleiste ---------- */
 const devRoom = d => roomAt(d.x, d.y)?.id || d.room;
 const badgeVis = d => editMode || PV.show || (!!PV.room && devRoom(d) === PV.room);
@@ -1260,11 +1533,13 @@ function stepViewAnim(t) {
 }
 function zoomRoom(rid) {
   if (!ROOMS[rid]) return;
-  PV.room = rid; PV.last = Date.now(); resetGestures();
+  if (REPLAY.on) return;
+  camPop(null);
+  PV.room = rid; PV.selT = performance.now(); PV.last = Date.now(); resetGestures();
   roomBar(); animateView(roomTarget(rid)); refresh();
 }
 function overview(anim = true) {
-  PV.room = null; PV.show = false; PV.last = Date.now();
+  PV.room = null; PV.show = false; PV.layer = ''; PV.last = Date.now(); if (REPLAY.on) stopReplay(); layerUi();
   if (anim && W) animateView(fitTarget()); else fitView();
   roomBar(); devBtn(); refresh();
 }
@@ -1317,11 +1592,11 @@ function updateRoomBar() {
 }
 setInterval(() => { // nach … Sekunden ohne Bedienung zurück zur Gesamtansicht
   const lim = +S.planIdle || 0;
-  if (!lim || editMode || curTab !== 'v-plan' || (!PV.room && !PV.show)) return;
+  if (!lim || editMode || curTab !== 'v-plan' || (!PV.room && !PV.show && !PV.layer && !REPLAY.on)) return;
   if ($('#sheet').classList.contains('on') || G) { PV.last = Date.now(); return; }
   if (Date.now() - PV.last > lim * 1000) overview();
 }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.hidden && (PV.room || PV.show) && !editMode) overview(false); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && (PV.room || PV.show || PV.layer || REPLAY.on) && !editMode) overview(false); });
 
 /* ---------- Fernseher als 3D-Objekt ---------- */
 const TV_SIZES = [43, 45, 50, 55, 65, 75];
@@ -2216,6 +2491,7 @@ function editDevice(id) {
         <div class="field"><label>Bildschirm zeigt nach</label><select id="dTvF">${opt([['N', 'Norden (oben)'], ['E', 'Osten (rechts)'], ['S', 'Süden (unten)'], ['W', 'Westen (links)']], tvFace(d))}</select></div><div class="sub" style="padding:0 16px 10px">Im Bearbeiten-Modus drehst du ihn auch mit dem Knopf neben dem Fernseher.</div>` : ''}
       ${d.type === 'meter' ? `<div class="field"><label>Demo: Ø kWh pro Tag</label><input type="number" step="0.1" id="dKwh" value="${d.kwh ?? 1}" style="max-width:70px"></div>` : ''}
       ${d.type === 'satellite' ? `<div class="field"><label>Rolle</label><select id="dRole">${opt(Object.entries(ROLE), d.role)}</select></div><div class="field"><label>Gehört zu</label><select id="dPar">${opt(DEV.filter(x => x.home).map(x => [x.id, x.name + ' · ' + roomName(x.room)]), d.parent)}</select></div>` : ''}
+      ${d.type === 'contact' ? `<div class="field"><label>Gehört zu</label><select id="dLink">${opt([['', '— nichts'], ...WINDOWS().map(w => ['w:' + w[0], w[1]]), ...FLOOR.doors.map((x, i) => ['d:' + i, doorName(i)])], d.door != null ? 'd:' + d.door : d.window ? 'w:' + d.window : '')}</select></div>` : ''}
       ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
       <div class="field"><label>Im Grundriss anzeigen</label><label class="tog"><input type="checkbox" id="dShow" ${d.hidden ? '' : 'checked'}><span></span></label></div>
     </div>
@@ -2228,6 +2504,7 @@ function editDevice(id) {
     $('#dBrand', r).onchange = e => { o().brand = e.target.value; saveSettings(); rebuild(); };
     const c = $('#dColor', r); if (c) c.onchange = e => { o().color = e.target.checked; saveSettings(); rebuild(); };
     for (const [id2, k, num] of [['dTvS', 'tvSize', 1], ['dTvM', 'mount'], ['dTvF', 'face']]) { const x = $('#' + id2, r); if (x) x.onchange = e => { o()[k] = num ? +e.target.value : e.target.value; d[k] = o()[k]; tvClamp(d); o().x = +d.x.toFixed(2); o().y = +d.y.toFixed(2); saveSettings(); rebuild(); }; }
+    const lk = $('#dLink', r); if (lk) lk.onchange = e => { const v = e.target.value; o().door = v.startsWith('d:') ? +v.slice(2) : null; o().window = v.startsWith('w:') ? v.slice(2) : null; saveSettings(); rebuild(); };
     const kw = $('#dKwh', r); if (kw) kw.onchange = e => { o().kwh = Math.max(0, +e.target.value || 0); saveSettings(); rebuild(); };
     const dr = $('#dRole', r); if (dr) dr.onchange = e => { o().role = e.target.value; saveSettings(); rebuild(); };
     const dp = $('#dPar', r); if (dp) dp.onchange = e => { o().parent = e.target.value; saveSettings(); rebuild(); };
@@ -3956,7 +4233,7 @@ function seedLog() {
 seedLog();
 for (const d of DEV) if (d.type === 'tv') tvClamp(d);
 buildOverlay();
-devBtn(); roomBar();
+devBtn(); layerUi(); replayUi(); roomBar();
 renderQuick();
 updateScene();
 window.addEventListener('resize', () => { resize(); fitView(); });
