@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.10.2';
+const VERSION = '0.10.3';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -950,13 +950,23 @@ function render() {
     }
     items.push({ b, o, d: (r[0] + r[2]) / 2 + (r[1] + r[3]) / 2 + (o?.z1 ?? b.z1) * 0.002 + (b.rollo ? 0.001 : 0) });
   }
+  const dk = bx => { const r = rotRect(...bx.r); return (r[0] + r[2]) / 2 + (r[1] + r[3]) / 2 + bx.z1 * 0.002; };
   for (const d of DEV) if (d.type === 'tv' && !d.hidden) {
-    const g = tvGeom(d), dk = bx => { const r = rotRect(...bx.r); return (r[0] + r[2]) / 2 + (r[1] + r[3]) / 2; };
-    if (g.sb) items.push({ b: g.sb, o: null, d: dk(g.sb) });
-    items.push({ b: g.tv, o: null, d: dk(g.tv) + 0.004, tv: d });
+    const g = tvGeom(d), sup = [];
+    if (g.sb) for (const c of chunkBox(g.sb)) { const k = dk(c); sup.push([c, k]); items.push({ b: c, o: null, d: k }); }
+    if (g.und) for (const b of BOXES) if (b.furn && b.r[0] < g.und[2] + 0.01 && b.r[2] > g.und[0] - 0.01 && b.r[1] < g.und[3] + 0.01 && b.r[3] > g.und[1] - 0.01) sup.push([b, dk(b)]);
+    const onTop = c => { let m = -1e9; const cx = (c.r[0] + c.r[2]) / 2, cy = (c.r[1] + c.r[3]) / 2; for (const [s2, k] of sup) if (cx >= s2.r[0] - 0.3 && cx <= s2.r[2] + 0.3 && cy >= s2.r[1] - 0.3 && cy <= s2.r[3] + 0.3) m = Math.max(m, k); return m; };
+    if (g.stand) items.push({ b: g.stand, o: null, d: Math.max(dk(g.stand), onTop(g.stand) + 0.0005) });
+    for (const c of chunkBox(g.tv)) items.push({ b: c, o: null, d: Math.max(dk(c), onTop(c) + 0.001), tv: d });
   }
   items.sort((a, b) => a.d - b.d);
   for (const it of items) { drawBox(it.b, L, it.o); if (it.tv) tvScreen(it.tv, it.b, L); }
+  if (editMode) for (const d of DEV) if (d.type === 'tv' && !d.hidden) { // Richtungspfeil vor dem Bildschirm
+    const n = FACE_N[tvFace(d)], px = -n[1], py = n[0], g = tvGeom(d), w = Math.min(0.45, g.tv.tvw / 3), x0 = d.x + n[0] * 0.25, y0 = d.y + n[1] * 0.25, hx = x0 + n[0] * 0.45, hy = y0 + n[1] * 0.45;
+    const P = (x, y) => proj(x, y, 0.02);
+    const pts = [P(x0 + px * w * 0.4, y0 + py * w * 0.4), P(hx + px * w * 0.4, hy + py * w * 0.4), P(hx + px * w, hy + py * w), P(d.x + n[0] * 1.05, d.y + n[1] * 1.05), P(hx - px * w, hy - py * w), P(hx - px * w * 0.4, hy - py * w * 0.4), P(x0 - px * w * 0.4, y0 - py * w * 0.4)];
+    ctx.save(); ctx.beginPath(); ctx.moveTo(...pts[0]); for (const q of pts) ctx.lineTo(...q); ctx.closePath(); ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.strokeStyle = 'rgba(47,124,246,.95)'; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke(); ctx.restore();
+  }
 
   if (PV.room && !editMode && ROOMS[PV.room]) { // andere Räume abdunkeln
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H);
@@ -981,6 +991,7 @@ function buildOverlay() {
     el.className = `badge ${d.type}`; el.dataset.id = d.id;
     el.innerHTML = `<div class="dot">${ic(devIcon(d))}</div><div class="val"></div>`;
     overlay.appendChild(el); d._el = el;
+    if (d.type === 'tv') { const b = document.createElement('button'); b.className = 'tvrot'; b.innerHTML = ic('rotR'); b.setAttribute('aria-label', 'Fernseher drehen'); b.onclick = e => { e.stopPropagation(); rotateTv(d.id); }; overlay.appendChild(b); d._rot = b; }
   }
 }
 function placeOverlay() {
@@ -1004,6 +1015,7 @@ function placeOverlay() {
     el.style.transform = `translate(${x}px,${y}px) translate(-50%,-${bs / 2}px)`;
     el.style.setProperty('--bs', bs + 'px');
     el.classList.toggle('small', !showVal);
+    if (d._rot) { d._rot.style.transform = `translate(${x + bs * 0.8}px,${y - bs * 0.55}px) translate(-50%,-50%)`; d._rot.classList.toggle('hidden', d.hidden); }
   }
   updateBadges();
 }
@@ -1122,7 +1134,7 @@ wrap.addEventListener('pointermove', e => {
       const d = BY[G.drag.id];
       const [x, y] = toWorld(e.clientX - rect.left - G.drag.dx, e.clientY - rect.top - G.drag.dy, badgeZ(d));
       const rm = roomAt(x, y);
-      if (rm) { d.x = x; d.y = y; G.drag.ok = true; G.drag.pos = rm.id; showDragHint(d, rm); }
+      if (rm) { d.x = x; d.y = y; if (d.type === 'tv') tvClamp(d, rm.id); G.drag.ok = true; G.drag.pos = rm.id; showDragHint(d, rm); }
       dirty = true;
     } else { view.ox = G.ox + dx; view.oy = G.oy + dy; dirty = true; }
   } else if (ptrs.size === 2 && G.pinch) {
@@ -1315,45 +1327,75 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (PV
 const TV_SIZES = [43, 45, 50, 55, 65, 75];
 const TV_K = 0.55; // Höhen im Schnittmodell gestaucht (Wände sind 1,1 hoch)
 const APP_COL = { 'Netflix': [229, 9, 20], 'YouTube': [255, 40, 60], 'Prime Video': [0, 168, 225], 'Disney+': [30, 70, 210], 'ARD Mediathek': [30, 95, 180], 'ZDFmediathek': [250, 125, 25], 'Joyn': [230, 0, 126], 'Spotify': [29, 185, 84] };
-function tvFace(d) {
-  if (d.face) return d.face;
-  const rm = roomAt(d.x, d.y) || ROOMS[d.room]; if (!rm) return 'S';
-  const q = rm.rects.reduce((a, b) => (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a);
-  const dx = (q[0] + q[2]) / 2 - d.x, dy = (q[1] + q[3]) / 2 - d.y;
-  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'E' : 'W') : (dy > 0 ? 'S' : 'N');
-}
+const FACE_N = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
+const tvFace = d => FACE_N[d.face] ? d.face : 'S';
+const tvUnder = d => FLOOR.furniture.find(q => d.x >= q[0] - 0.02 && d.x <= q[2] + 0.02 && d.y >= q[1] - 0.02 && d.y <= q[3] + 0.02 && q[4] >= 0.3);
 function tvGeom(d) {
   const inch = d.tvSize || 55, w = inch * 0.0254 * 0.872, h = inch * 0.0254 * 0.49 * TV_K, dep = 0.07;
-  const base = d.mount === 'hsb' ? 0.75 : d.mount === 'wall' ? 0.62 : 0.5, f = tvFace(d), ns = f === 'N' || f === 'S';
+  const und = d.mount !== 'wall' ? tvUnder(d) : null;
+  const base = und ? und[4] : d.mount === 'hsb' ? 0.75 : d.mount === 'wall' ? 0.62 : 0.5, f = tvFace(d), ns = f === 'N' || f === 'S';
   const zone = zoneAt(d.x, d.y), r = ns ? [d.x - w / 2, d.y - dep / 2, d.x + w / 2, d.y + dep / 2] : [d.x - dep / 2, d.y - w / 2, d.x + dep / 2, d.y + w / 2];
-  const tv = { r, z1: base + (d.mount === 'wall' ? 0 : 0.03), z2: base + (d.mount === 'wall' ? 0 : 0.03) + h, col: [26, 28, 33], zone };
+  const lift = d.mount === 'wall' ? 0 : 0.035;
+  const tv = { r, z1: base + lift, z2: base + lift + h, col: [22, 24, 28], zone, tvw: w };
+  const stand = lift ? { r: ns ? [d.x - 0.16, d.y - 0.09, d.x + 0.16, d.y + 0.09] : [d.x - 0.09, d.y - 0.16, d.x + 0.09, d.y + 0.16], z1: base, z2: base + lift, col: [40, 43, 50], zone } : null;
   let sb = null;
-  const under = FLOOR.furniture.some(q => d.x >= q[0] - 0.05 && d.x <= q[2] + 0.05 && d.y >= q[1] - 0.05 && d.y <= q[3] + 0.05 && q[4] >= 0.3);
-  if (d.mount !== 'wall' && !under) {
+  if (d.mount !== 'wall' && !und) {
     const sw = w + 0.3, sd = 0.42, n = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[f], cx = d.x + n[0] * (sd / 2 - 0.06), cy = d.y + n[1] * (sd / 2 - 0.06);
     sb = { r: ns ? [cx - sw / 2, cy - sd / 2, cx + sw / 2, cy + sd / 2] : [cx - sd / 2, cy - sw / 2, cx + sd / 2, cy + sw / 2], z1: 0, z2: base, col: hex('#cfc6b8'), zone, furn: true };
   }
-  return { tv, sb, f };
+  return { tv, sb, stand, f, und };
+}
+function tvClamp(d, rid) { // bleibt im Raum, nicht in der Wand, auf dem Möbel
+  const g = tvGeom(d);
+  let rs = [g.tv.r, g.sb?.r].filter(Boolean), lim = null;
+  if (g.und) { lim = [g.und[0] + 0.02, g.und[1] + 0.02, g.und[2] - 0.02, g.und[3] - 0.02]; rs = [g.tv.r]; }
+  else { const rm = ROOMS[rid || d.room] || roomAt(d.x, d.y); const dist = q => Math.hypot(Math.max(q[0] - d.x, 0, d.x - q[2]), Math.max(q[1] - d.y, 0, d.y - q[3])); const q = rm ? [...rm.rects].sort((a, b) => dist(a) - dist(b))[0] : null; if (q) lim = [q[0] + 0.16, q[1] + 0.16, q[2] - 0.16, q[3] - 0.16]; }
+  if (!lim) return;
+  const bx = [Math.min(...rs.map(r => r[0])), Math.min(...rs.map(r => r[1])), Math.max(...rs.map(r => r[2])), Math.max(...rs.map(r => r[3]))];
+  const fit = (lo, hi, a, b) => (b - a > hi - lo) ? (lo + hi) / 2 - (a + b) / 2 : a < lo ? lo - a : b > hi ? hi - b : 0;
+  d.x += fit(lim[0], lim[2], bx[0], bx[2]); d.y += fit(lim[1], lim[3], bx[1], bx[3]);
+}
+function rotateTv(id) {
+  const d = BY[id]; if (!d) return;
+  const order = ['N', 'E', 'S', 'W'], nf = order[(order.indexOf(tvFace(d)) + 1) % 4];
+  d.face = nf; tvClamp(d);
+  S.devices[id] = Object.assign(S.devices[id] || {}, { face: nf, x: +d.x.toFixed(2), y: +d.y.toFixed(2) }); saveSettings(); dirty = true;
+}
+const chunkBox = b => {
+  const [x1, y1, x2, y2] = b.r, lx = x2 - x1, ly = y2 - y1, n = Math.max(1, Math.ceil(Math.max(lx, ly) / 0.35)), horiz = lx >= ly, out = [];
+  for (let i = 0; i < n; i++) out.push(Object.assign({}, b, { r: horiz ? [x1 + lx * i / n, y1, x1 + lx * (i + 1) / n, y2] : [x1, y1 + ly * i / n, x2, y1 + ly * (i + 1) / n], whole: b.r }));
+  return out;
+};
+function tvBack(d, b) {
+  const [X1, Y1, X2, Y2] = rotRect(...b.r), f = FACE_N[tvFace(d)];
+  let nx = -f[0], ny = -f[1]; for (let i = 0; i < view.rot; i++) { const t = nx; nx = -ny; ny = t; }
+  let pts = null;
+  if (nx > 0.5) pts = [projR(X2, Y1, b.z1), projR(X2, Y2, b.z1), projR(X2, Y2, b.z2), projR(X2, Y1, b.z2)];
+  else if (ny > 0.5) pts = [projR(X1, Y2, b.z1), projR(X2, Y2, b.z1), projR(X2, Y2, b.z2), projR(X1, Y2, b.z2)];
+  if (!pts) return;
+  const c = mixC([96, 101, 110], [44, 47, 54], clamp(1 - SCENE.amb, 0, 1));
+  ctx.beginPath(); ctx.moveTo(...pts[0]); for (const q of pts) ctx.lineTo(...q); ctx.closePath(); ctx.fillStyle = rgb(c); ctx.fill();
 }
 function tvScreen(d, b, L) {
-  const [X1, Y1, X2, Y2] = rotRect(...b.r), f = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }[tvFace(d)];
+  const [X1, Y1, X2, Y2] = rotRect(...b.r), f = FACE_N[tvFace(d)];
   let nx = f[0], ny = f[1]; for (let i = 0; i < view.rot; i++) { const t = nx; nx = -ny; ny = t; }
-  const fr = 0.025, z1 = b.z1 + fr, z2 = b.z2 - fr;
+  const fr = 0.025, z1 = b.z1 + fr, z2 = b.z2 - fr, R = rotRect(...(b.whole || b.r));
   let pts = null;
-  if (nx > 0.5) pts = [projR(X2, Y1 + fr, z1), projR(X2, Y2 - fr, z1), projR(X2, Y2 - fr, z2), projR(X2, Y1 + fr, z2)];
-  else if (ny > 0.5) pts = [projR(X1 + fr, Y2, z1), projR(X2 - fr, Y2, z1), projR(X2 - fr, Y2, z2), projR(X1 + fr, Y2, z2)];
-  if (!pts) return; // Bildschirm zeigt von uns weg
+  if (nx > 0.5) { const a = Math.max(Y1, R[1] + fr), c = Math.min(Y2, R[3] - fr); pts = [projR(X2, a, z1), projR(X2, c, z1), projR(X2, c, z2), projR(X2, a, z2)]; }
+  else if (ny > 0.5) { const a = Math.max(X1, R[0] + fr), c = Math.min(X2, R[2] - fr); pts = [projR(a, Y2, z1), projR(c, Y2, z1), projR(c, Y2, z2), projR(a, Y2, z2)]; }
+  if (!pts) { tvBack(d, b); return; }
+  const full = nx > 0.5 ? [projR(X2, R[1], z1), projR(X2, R[3], z2)] : [projR(R[0], Y2, z1), projR(R[2], Y2, z2)];
   ctx.save();
   if (d.st.on) {
     const t = performance.now() / 1000, base = APP_COL[d.st.app] || [90, 130, 255], k = 0.78 + 0.22 * fxNoise(t * 3.1, d.x * 3);
     const c2 = mixC(base, [255, 255, 255], 0.25 + 0.2 * (0.5 + 0.5 * fxNoise(t * 1.7, d.y)));
-    const g = ctx.createLinearGradient(pts[0][0], pts[0][1], pts[2][0], pts[2][1]);
+    const g = ctx.createLinearGradient(full[0][0], full[0][1], full[1][0], full[1][1]);
     g.addColorStop(0, rgb(base.map(v => v * k))); g.addColorStop(1, rgb(c2.map(v => v * k)));
     ctx.beginPath(); ctx.moveTo(...pts[0]); for (const q of pts) ctx.lineTo(...q); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
     ctx.globalCompositeOperation = 'lighter'; ctx.shadowColor = rgb(base, 0.9); ctx.shadowBlur = clamp(view.scale * 0.5, 6, 30); ctx.fillStyle = rgb(base, 0.25); ctx.fill();
   } else {
     const night = 1 - SCENE.day, c = mixC([34, 38, 46], [14, 16, 20], night);
-    const g = ctx.createLinearGradient(pts[0][0], pts[0][1], pts[2][0], pts[2][1]);
+    const g = ctx.createLinearGradient(full[0][0], full[0][1], full[1][0], full[1][1]);
     g.addColorStop(0, rgb(c)); g.addColorStop(0.55, rgb(mixC(c, [120, 130, 150], 0.18))); g.addColorStop(1, rgb(c));
     ctx.beginPath(); ctx.moveTo(...pts[0]); for (const q of pts) ctx.lineTo(...q); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
   }
@@ -2133,7 +2175,7 @@ const TYPE_DEF = {
   solar: { brand: 'Anker', model: 'Solix', st: { pv: 0, soc: 50, out: 200, today: 0 } },
   speaker: { brand: 'Sonos', model: 'Lautsprecher', st: { playing: false, vol: 25, muted: false, idx: 0, pos: 0, group: null } },
   satellite: { brand: 'Sonos', model: 'Surround', role: 'sl', st: {} },
-  tv: { brand: 'Amazon', model: 'Fire TV Stick', tvSize: 55, mount: 'sb', st: { on: false, app: '' } },
+  tv: { brand: 'Amazon', model: 'Fire TV Stick', tvSize: 55, mount: 'sb', face: 'S', st: { on: false, app: '' } },
   meter: { brand: 'Shelly', model: 'PM Mini Gen4', kwh: 1, st: { w: 0, today: 0 } },
 };
 const WINDOWS = () => FLOOR.walls.filter(w => w.id).map(w => [w.id, (roomAt((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2 + (w.face === 'S' ? -0.4 : 0.4))?.name || '') + (w.kind === 'glassdoor' ? ' · Terrassentür' : ' · Fenster')]);
@@ -2155,7 +2197,7 @@ function editDevice(id) {
       ${isLight ? `<div class="field"><label>Farbig (sonst nur Weißtöne)</label><label class="tog"><input type="checkbox" id="dColor" ${d.color ? 'checked' : ''}><span></span></label></div>` : ''}
       ${d.type === 'tv' ? `<div class="field"><label>Größe</label><select id="dTvS">${opt(TV_SIZES.map(z => [String(z), z + ' Zoll']), String(d.tvSize || 55))}</select></div>
         <div class="field"><label>Aufstellung</label><select id="dTvM">${opt([['sb', 'Sideboard'], ['hsb', 'Hohes Sideboard'], ['wall', 'An der Wand']], d.mount || 'sb')}</select></div>
-        <div class="field"><label>Bildschirm zeigt nach</label><select id="dTvF">${opt([['', 'Automatisch (Raummitte)'], ['N', 'Norden (oben)'], ['E', 'Osten (rechts)'], ['S', 'Süden (unten)'], ['W', 'Westen (links)']], d.face || '')}</select></div>` : ''}
+        <div class="field"><label>Bildschirm zeigt nach</label><select id="dTvF">${opt([['N', 'Norden (oben)'], ['E', 'Osten (rechts)'], ['S', 'Süden (unten)'], ['W', 'Westen (links)']], tvFace(d))}</select></div><div class="sub" style="padding:0 16px 10px">Im Bearbeiten-Modus drehst du ihn auch mit dem Knopf neben dem Fernseher.</div>` : ''}
       ${d.type === 'meter' ? `<div class="field"><label>Demo: Ø kWh pro Tag</label><input type="number" step="0.1" id="dKwh" value="${d.kwh ?? 1}" style="max-width:70px"></div>` : ''}
       ${d.type === 'satellite' ? `<div class="field"><label>Rolle</label><select id="dRole">${opt(Object.entries(ROLE), d.role)}</select></div><div class="field"><label>Gehört zu</label><select id="dPar">${opt(DEV.filter(x => x.home).map(x => [x.id, x.name + ' · ' + roomName(x.room)]), d.parent)}</select></div>` : ''}
       ${d.type === 'cover' ? `<div class="field"><label>Fenster</label><select id="dWin">${opt([['', '— keins'], ...WINDOWS()], d.window || '')}</select></div>` : ''}
@@ -2169,7 +2211,7 @@ function editDevice(id) {
     const hr = $('#dHintYes', r); if (hr) hr.onclick = () => { assignRoom(BY[id], hr.dataset.r); editDevice(id); };
     $('#dBrand', r).onchange = e => { o().brand = e.target.value; saveSettings(); rebuild(); };
     const c = $('#dColor', r); if (c) c.onchange = e => { o().color = e.target.checked; saveSettings(); rebuild(); };
-    for (const [id2, k, num] of [['dTvS', 'tvSize', 1], ['dTvM', 'mount'], ['dTvF', 'face']]) { const x = $('#' + id2, r); if (x) x.onchange = e => { o()[k] = num ? +e.target.value : e.target.value; saveSettings(); rebuild(); }; }
+    for (const [id2, k, num] of [['dTvS', 'tvSize', 1], ['dTvM', 'mount'], ['dTvF', 'face']]) { const x = $('#' + id2, r); if (x) x.onchange = e => { o()[k] = num ? +e.target.value : e.target.value; d[k] = o()[k]; tvClamp(d); o().x = +d.x.toFixed(2); o().y = +d.y.toFixed(2); saveSettings(); rebuild(); }; }
     const kw = $('#dKwh', r); if (kw) kw.onchange = e => { o().kwh = Math.max(0, +e.target.value || 0); saveSettings(); rebuild(); };
     const dr = $('#dRole', r); if (dr) dr.onchange = e => { o().role = e.target.value; saveSettings(); rebuild(); };
     const dp = $('#dPar', r); if (dp) dp.onchange = e => { o().parent = e.target.value; saveSettings(); rebuild(); };
