@@ -990,3 +990,77 @@ input[type=range].ctr::-webkit-slider-thumb{background:#fff!important;box-shadow
 .cp-d{padding:5px 10px;border-radius:8px;background:var(--accent);color:#fff;font-weight:700;font-size:12px}
 .th-cyber .campop{border-radius:0;clip-path:var(--cut)}.th-cyber .cp-d{border-radius:0;background:var(--accent);color:#000}
 .th-steam .campop{border-radius:8px;box-shadow:0 0 0 1.5px var(--brass),0 8px 24px rgba(0,0,0,.4)}
+
+/* ===================== v0.12 – Design „Matrix“ ===================== */
+.th-matrix{--tabbg:#000;--bg:#000;--surface:#020b05;--surface2:#04140a;--text:#b9ffcf;--muted:#3fa863;--line:rgba(0,255,65,.16);
+  --accent:#00ff41;--ok:#00ff41;--warn:#ff4d3d;--heat:#b4ff3c;--violet:#7dffb0;--glass:rgba(0,10,4,.86);--shadow:0 0 0 1px rgba(0,255,65,.2),0 8px 26px rgba(0,0,0,.7);
+  --fh:'Share Tech Mono',ui-monospace,Menlo,monospace;--fb:'Share Tech Mono',ui-monospace,Menlo,monospace;--c-solar:#c8ff3c;--c-cons:#00ff41;--r:4px;--mx:#00ff41}
+.th-matrix body{font-family:var(--fb);background:#000;color:var(--text);letter-spacing:.01em}
+.th-matrix body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:300;background:repeating-linear-gradient(180deg,rgba(0,0,0,0) 0 2px,rgba(0,0,0,.16) 2px 3px)}
+.th-matrix .top h1,.th-matrix .lock h2{font-family:var(--fh);font-weight:400;color:#d8ffe3;text-shadow:0 0 6px var(--mx),0 0 16px rgba(0,255,65,.55);letter-spacing:.06em}
+.th-matrix .top h1::after{content:"_";animation:mxblink 1s steps(1) infinite;margin-left:2px;color:var(--mx)}
+@keyframes mxblink{50%{opacity:0}}
+.th-matrix .sub{color:var(--muted)}
+.th-matrix .tag{background:transparent;color:var(--mx);box-shadow:0 0 0 1px var(--mx);border-radius:2px;font-family:var(--fh)}
+.th-matrix .card,.th-matrix .ctl,.th-matrix .stat,.th-matrix .tile,.th-matrix .themecard,.th-matrix .popover,.th-matrix .kt{border-radius:4px;background:var(--surface);box-shadow:0 0 0 1px rgba(0,255,65,.22),inset 0 0 18px rgba(0,255,65,.04)}
+.th-matrix .sectiontitle,.th-matrix .card h3{font-family:var(--fh);color:var(--mx);letter-spacing:.12em}
+.th-matrix .sectiontitle::before{content:"> ";color:#7dffa6}
+.th-matrix .row{border-top-color:rgba(0,255,65,.09)}
+.th-matrix .row .rtxt span{color:var(--muted)}
+.th-matrix .chip,.th-matrix .qa,.th-matrix .btn,.th-matrix .round,.th-matrix .floortabs button,.th-matrix .timepill,.th-matrix .wxchip,.th-matrix .seg,.th-matrix .app,.th-matrix .rk,.th-matrix .chip{border-radius:3px;background:rgba(0,14,5,.88);color:var(--mx);box-shadow:0 0 0 1px rgba(0,255,65,.35);font-family:var(--fh)}
+.th-matrix .chip svg.ic,.th-matrix .qa svg.ic{color:var(--mx)}
+.th-matrix .chip.warn{color:var(--warn);box-shadow:0 0 0 1px rgba(255,77,61,.6)}
+.th-matrix .btn.primary,.th-matrix .lkok,.th-matrix .transport .big,.th-matrix .round.active,.th-matrix .floortabs button.on,.th-matrix .seg.on,.th-matrix .app.on,.th-matrix .rk.ok,.th-matrix .qa.flash,.th-matrix .cp-d{background:var(--mx);color:#001a07;box-shadow:0 0 14px rgba(0,255,65,.55)}
+.th-matrix .btn.danger{color:var(--warn);box-shadow:0 0 0 1px rgba(255,77,61,.5)}
+.th-matrix .placebanner{border-radius:4px;background:rgba(0,30,10,.95);color:var(--mx);box-shadow:0 0 0 1px var(--mx),0 0 20px rgba(0,255,65,.3);font-family:var(--fh)}
+.th-matrix .placebanner button{background:rgba(0,255,65,.14);color:var(--mx)}
+.th-matrix .tabbar{background:#000;border-top:1px solid rgba(0,255,65,.35)}
+.th-matrix .tabbar button{font-family:var(--fh);color:#2f7a48}
+.th-matrix .tabbar button.on{color:var(--mx);text-shadow:0 0 8px rgba(0,255,65,.8)}
+.th-matrix .tabbar button.on svg.ic{filter:drop-shadow(0 0 5px rgba(0,255,65,.9))}
+.th-matrix .tog span{background:#001206;box-shadow:inset 0 0 0 1px rgba(0,255,65,.3)}
+.th-matrix .tog span::after{background:#2f7a48}
+.th-matrix .tog input:checked + span{background:rgba(0,255,65,.2);box-shadow:inset 0 0 0 1px var(--mx)}
+.th-matrix .tog input:checked + span::after{background:var(--mx);box-shadow:0 0 10px var(--mx)}
+.th-matrix input[type=range]::-webkit-slider-runnable-track{border-radius:3px;background:linear-gradient(to right,rgba(0,255,65,.75) var(--p,50%),rgba(0,255,65,.1) var(--p,50%));box-shadow:inset 0 0 0 1px rgba(0,255,65,.3)}
+.th-matrix input[type=range]::-webkit-slider-thumb{background:#d8ffe3;border-radius:2px;box-shadow:0 0 8px var(--mx)}
+.th-matrix .badge .dot{border-radius:4px;background:rgba(0,8,3,.92);color:#2f7a48;box-shadow:0 0 0 1px rgba(0,255,65,.35)}
+.th-matrix .badge .val{border-radius:2px;font-family:var(--fh);color:var(--mx);background:rgba(0,8,3,.92);box-shadow:0 0 0 1px rgba(0,255,65,.3)}
+.th-matrix .badge.on .dot{background:rgba(0,30,10,.95);color:#d8ffe3;box-shadow:0 0 0 1px var(--mx),0 0 14px rgba(0,255,65,.6)}
+.th-matrix .badge.on.light .dot{color:#001a07;background:var(--lc,#ffd27a);box-shadow:0 0 0 1px var(--mx),0 0 18px 3px color-mix(in srgb,var(--lc,#ffd27a) 70%,transparent)}
+.th-matrix .badge.ignite .dot{animation:mxglitch .45s steps(3,end)}
+@keyframes mxglitch{0%{transform:translate(2px,-1px);filter:hue-rotate(40deg) brightness(1.8)}33%{transform:translate(-2px,1px);opacity:.4}66%{transform:translate(1px,0);filter:brightness(1.4)}100%{transform:none}}
+.th-matrix .rlabel{font-family:var(--fh);color:rgba(0,255,65,.7);text-shadow:0 0 6px rgba(0,255,65,.6)}
+.th-matrix .sheet{border-radius:6px 6px 0 0;background:#010804;box-shadow:0 0 0 1px rgba(0,255,65,.4),0 -10px 40px rgba(0,255,65,.12)}
+.th-matrix .grab{background:var(--mx);box-shadow:0 0 8px var(--mx)}
+.th-matrix .shead .t b{font-family:var(--fh);color:var(--mx);text-shadow:0 0 8px rgba(0,255,65,.5)}
+.th-matrix .shead .t b::before{content:"> "}
+.th-matrix .shead .t b.typing::after{content:"█";animation:mxblink .5s steps(1) infinite;margin-left:1px}
+.th-matrix .shead .bigic,.th-matrix .row .ricon,.th-matrix .lic{border-radius:3px;background:#001206;color:#2f7a48;box-shadow:0 0 0 1px rgba(0,255,65,.25)}
+.th-matrix .row .ricon.on{color:var(--mx);background:rgba(0,255,65,.12)}
+.th-matrix .stat b,.th-matrix .tile b,.th-matrix .kt-v{color:#d8ffe3;font-family:var(--fh);text-shadow:0 0 8px rgba(0,255,65,.45)}
+.th-matrix .kt-h{color:var(--mx);font-family:var(--fh)}
+.th-matrix .kt-h span::before{content:"> "}
+.th-matrix .kt.on{box-shadow:0 0 0 1px var(--mx),0 0 18px rgba(0,255,65,.25)}
+.th-matrix .kt-light.on{background:linear-gradient(160deg,rgba(255,210,90,.16),var(--surface))}
+.th-matrix .kt-light.on .kt-h,.th-matrix .kt-light.on .kt-v,.th-matrix .kt-light.on .kt-v small,.th-matrix .kt-light.on .kt-x,.th-matrix .kt-light.on .tlr b,.th-matrix .kt-light.on .tlr span{color:#ffe7a8}
+.th-matrix .kt-time{color:#d8ffe3;text-shadow:0 0 10px rgba(0,255,65,.6)}
+.th-matrix .bar i,.th-matrix .prog i,.th-matrix .hbar i,.th-matrix .wvw .bar i{background:var(--mx)}
+.th-matrix .albumart{border-radius:4px;background:linear-gradient(135deg,#003b12,#00ff41);color:#001a07}
+.th-matrix .filterrow button{border-radius:3px;font-family:var(--fh);color:var(--mx);box-shadow:0 0 0 1px rgba(0,255,65,.3)}
+.th-matrix .filterrow button.on{background:var(--mx);color:#001a07}
+.th-matrix .roombar,.th-matrix .laylegend,.th-matrix .campop{border-radius:4px;background:rgba(0,10,4,.92);box-shadow:0 0 0 1px rgba(0,255,65,.4),0 0 24px rgba(0,255,65,.12)}
+.th-matrix .rb-nav b{font-family:var(--fh);color:var(--mx)}.th-matrix .rb-back{color:var(--mx)}
+.th-matrix .rb-act button{background:rgba(0,255,65,.1);color:var(--mx);border-radius:3px;font-family:var(--fh)}
+.th-matrix .adjbub{background:var(--mx);color:#001a07;border-radius:3px;font-family:var(--fh)}
+.th-matrix .tvrot{background:var(--mx);color:#001a07;box-shadow:0 0 12px var(--mx)}
+/* Login-Terminal */
+.th-matrix .lock{background:#000}
+.th-matrix .lock h2::before{content:"> ";color:var(--mx)}
+.th-matrix .pad button{border-radius:3px;background:#010e05;color:var(--mx);box-shadow:0 0 0 1px rgba(0,255,65,.35);font-family:var(--fh);font-size:24px}
+.th-matrix .pad button:active{background:rgba(0,255,65,.25)}
+.th-matrix .dots i{border-radius:2px;box-shadow:0 0 0 1px var(--mx)}
+.th-matrix .dots i.f{background:var(--mx);box-shadow:0 0 8px var(--mx)}
+.tc-matrix .tprev i:nth-child(1){background:#000!important}.tc-matrix .tprev i:nth-child(2){background:#00ff41!important}.tc-matrix .tprev i:nth-child(3){background:#0b3d1a!important}
+.tc-matrix b{font-family:'Share Tech Mono',monospace}
+@media (prefers-reduced-motion:reduce){.th-matrix .top h1::after,.th-matrix .shead .t b.typing::after{animation:none}}

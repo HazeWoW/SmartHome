@@ -1,6 +1,6 @@
 /* SmartHome v0.1 – Demo-Oberfläche (noch ohne Home Assistant) */
 'use strict';
-const VERSION = '0.11';
+const VERSION = '0.12';
 let curTab = 'v-plan';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -113,7 +113,7 @@ function loadSettings() {
   if ((S.migr || 0) < 3) { // v0.3: Sonos in Schnellaktionen
     const add = { q_aus: { sp_bad: 'pause', sp_kind: 'pause', sp_sz: 'pause', sp_wz: 'pause' }, q_kino: { sp_wz: 'play' } };
     for (const q of S.quick) if (add[q.id]) q.acts = Object.assign({}, add[q.id], q.acts || {});
-    if (!['modern', 'steam', 'cyber'].includes(S.style)) S.style = 'modern';
+    if (!['modern', 'steam', 'cyber', 'matrix'].includes(S.style)) S.style = 'modern';
     S.migr = 3;
   }
   S.power = Object.assign({ price: 35, base: 12, abschlag: 60, start: '01-01', changes: [] }, s.power || {});
@@ -258,7 +258,7 @@ function updateScene() {
   const el = sunElev(now(), S.lat, S.lon);
   const day = smooth(-7, 8, el);
   const night = S.themeMode === 'dark' || (S.themeMode === 'auto' && el < -3);
-  const dark = S.style === 'cyber' ? true : night;
+  const dark = S.style === 'cyber' || S.style === 'matrix' ? true : night;
   let cl0 = 0; try { cl0 = wxNow().cloud || 0; } catch (e) {}
   SCENE = { elev: el, day, amb: lerp(T.amb[0], T.amb[1], day * (1 - 0.28 * cl0)), dark, cloud: cl0 };
   const cl = document.documentElement.classList;
@@ -269,7 +269,7 @@ function updateScene() {
 }
 function applyTheme(anim) {
   updateScene(); dirty = true;
-  if (anim && S.style === 'cyber') { const a = $('#app'); a.classList.remove('glitch'); void a.offsetWidth; a.classList.add('glitch'); setTimeout(() => a.classList.remove('glitch'), 520); }
+  if (anim && (S.style === 'cyber' || S.style === 'matrix')) { const a = $('#app'); a.classList.remove('glitch'); void a.offsetWidth; a.classList.add('glitch'); setTimeout(() => a.classList.remove('glitch'), 520); }
   refresh(); if (curTab === 'v-energy') renderEnergy();
 }
 
@@ -542,6 +542,18 @@ const THEMES = {
     lamp: c => { const m = Math.max(...c); return c.map(v => clamp((v / m) ** 2.2 * 255, 0, 255)); }, glow: 1.4,
     sun: [150, 230, 255], heat: '#ff9f1c', flash: '#ff003c', edges: null, strip: true, wet: true,
   },
+  matrix: {
+    name: 'Matrix',
+    amb: [0.5, 0.58], night: [0, 6, 2], nightK: 0.15,
+    sky: { dayTop: [0, 5, 2], dayBot: [0, 14, 6], nightTop: [0, 3, 1], nightBot: [0, 11, 4], dusk: [0, 24, 8] },
+    wall: [6, 26, 12], rail: [0, 255, 65], rollo: [4, 34, 14], slab: [1, 9, 4],
+    floor: rm => rm.outdoor ? [2, 12, 5] : [3, 15, 7],
+    furn: c => mixC(c, [4, 26, 12], 0.88),
+    glass: () => [0, 210, 70], glassA: 0.14,
+    door: [0, 140, 45], door2: [0, 80, 28], lines: [0, 255, 65], tiles: false, planks: false, grid: true,
+    lamp: c => c, glow: 1.3, sun: [120, 255, 160], heat: '#b4ff3c', flash: '#00ff41',
+    edges: { wall: [0, 255, 65], rollo: [0, 190, 60], glass: [140, 255, 180], furn: [0, 200, 70] }, edgeFloor: [0, 255, 65], code: true,
+  },
 };
 let T = THEMES.modern;
 const NEON = { wohnen: '#ff2a6d', kueche: '#fcee0a', bad: '#02d7f2', schlafen: '#b84dff', kind: '#ff2bd6', diele: '#39ff88', hwr: '#ff9f1c', terrasse: '#02d7f2' };
@@ -553,6 +565,28 @@ function flick(id, t) { // Leuchtreklame: ab und zu kurzes Flackern
   if (t < f.until) return Math.sin(t * 0.11 + id.length * 3) > -0.1 ? 1 : 0.12 + Math.random() * 0.2;
   return 1;
 }
+/* ---------- Matrix: fallender Code ---------- */
+const CODE = { cols: [], t: 0, w: 0 };
+const GLY = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:=+*<>¦';
+const rg = () => GLY[Math.floor(Math.random() * GLY.length)];
+function drawCode(tn) {
+  const fs = 15, n = Math.ceil(W / fs), dt = Math.min(0.05, (tn - (CODE.t || tn)) / 1000); CODE.t = tn;
+  if (CODE.w !== W) { CODE.w = W; CODE.cols = Array.from({ length: n }, (_, i) => ({ x: i * fs + 2, y: Math.random() * H, v: 40 + Math.random() * 90, len: 8 + Math.floor(Math.random() * 18), g: Array.from({ length: 40 }, rg), a: 0.35 + Math.random() * 0.5 })); }
+  ctx.save(); ctx.font = `${fs}px 'Share Tech Mono', ui-monospace, monospace`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  for (const c of CODE.cols) {
+    c.y += c.v * dt; if (c.y - c.len * fs > H) { c.y = -Math.random() * H * 0.5; c.v = 40 + Math.random() * 90; c.len = 8 + Math.floor(Math.random() * 18); }
+    if (Math.random() < 0.06) c.g[Math.floor(Math.random() * c.g.length)] = rg();
+    const head = Math.floor(c.y / fs);
+    for (let k = 0; k < c.len; k++) {
+      const row = head - k; if (row < 0) continue; const y = row * fs; if (y > H) continue;
+      const f = 1 - k / c.len;
+      ctx.fillStyle = k === 0 ? `rgba(200,255,215,${0.75 * c.a + 0.2})` : `rgba(0,255,70,${f * f * 0.5 * c.a})`;
+      ctx.fillText(c.g[(row + c.x) % c.g.length], c.x, y);
+    }
+  }
+  ctx.restore();
+}
+
 /* ---------- Wetter im Grundriss (nur Gesamtansicht) ---------- */
 const WX_KINDS = [['clear', 'Klar'], ['clouds', 'Bewölkt'], ['drizzle', 'Niesel'], ['rain', 'Regen'], ['freeze', 'Gefrierender Regen'], ['snow', 'Schnee'], ['graupel', 'Graupel'], ['hail', 'Hagel'], ['fog', 'Nebel'], ['storm', 'Gewitter']];
 const WX_CODE = { 51: ['drizzle', .25], 53: ['drizzle', .45], 55: ['drizzle', .65], 56: ['freeze', .3], 57: ['freeze', .6], 61: ['rain', .3], 63: ['rain', .55], 65: ['rain', .9],
@@ -607,7 +641,7 @@ function wxChip(w) {
 }
 function drawWeather(tn) {
   const w = wxNow(), dt = Math.min(0.05, (tn - (WXP.t || tn)) / 1000); WXP.t = tn;
-  const wind = windScreen(w), cyber = S.style === 'cyber', night = 1 - SCENE.day;
+  const wind = windScreen(w), cyber = S.style === 'cyber' || S.style === 'matrix', night = 1 - SCENE.day;
   let anim = false;
   if (WXP.kind !== w.kind) { WXP.p = []; WXP.splash = []; WXP.kind = w.kind; }
   // Wolkenschatten
@@ -861,6 +895,7 @@ function render() {
   const [st, sb] = skyColors();
   const gr = ctx.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, st); gr.addColorStop(1, sb);
   ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
+  if (T.code) drawCode(performance.now());
   const L = lightsOn();
   const tnow = performance.now();
 
@@ -877,7 +912,7 @@ function render() {
     poly([projR(X2, Y1, z1), projR(X2, Y2, z1), projR(X2, Y2, 0), projR(X2, Y1, 0)], sh(0.8));
     poly([projR(X1, Y2, z1), projR(X2, Y2, z1), projR(X2, Y2, 0), projR(X1, Y2, 0)], sh(0.66));
     poly([projR(X1, Y1, 0), projR(X2, Y1, 0), projR(X2, Y2, 0), projR(X1, Y2, 0)], rgb(shade(base, 1, 0, 0, null, [])));
-    if (T.edges) neonLine([projR(X2, Y1, 0), projR(X2, Y2, 0), projR(X1, Y2, 0)], [0, 229, 255], 0.35);
+    if (T.edges) neonLine([projR(X2, Y1, 0), projR(X2, Y2, 0), projR(X1, Y2, 0)], T.edgeFloor || [0, 229, 255], 0.35);
   }
   // Bodenstruktur je Design
   for (const rm of FLOOR.rooms) {
@@ -995,7 +1030,7 @@ function render() {
   if (FOCUS) { // Wände des gewählten Raums hervorheben
     const age = (tnow - (PV.selT || 0)) / 1000, boost = age < 1.2 ? 1 + 2.2 * Math.exp(-age * 3.2) : 1;
     if (age < 1.2) anim = true;
-    const col = S.style === 'cyber' ? mixC(hex(neonOf(FOCUS)), [255, 255, 255], 0.25) : S.style === 'steam' ? [236, 196, 100] : [70, 150, 255];
+    const col = S.style === 'cyber' ? mixC(hex(neonOf(FOCUS)), [255, 255, 255], 0.25) : S.style === 'matrix' ? [170, 255, 190] : S.style === 'steam' ? [236, 196, 100] : [70, 150, 255];
     ctx.save(); ctx.lineCap = 'round';
     for (const b of BOXES) if (b.wall && b.full && boxRooms(b).has(FOCUS)) {
       const [x1, y1, x2, y2] = b.r, z = b.z2 + 0.01;
@@ -1058,7 +1093,7 @@ function updateBadges() {
   for (const d of DEV) {
     const el = d._el; if (!el) continue;
     const on = !!isOn(d);
-    if (d._wasOn === false && on && S.style === 'cyber') { el.classList.remove('ignite'); void el.offsetWidth; el.classList.add('ignite'); clearTimeout(d._ig); d._ig = setTimeout(() => el.classList.remove('ignite'), 750); }
+    if (d._wasOn === false && on && (S.style === 'cyber' || S.style === 'matrix')) { el.classList.remove('ignite'); void el.offsetWidth; el.classList.add('ignite'); clearTimeout(d._ig); d._ig = setTimeout(() => el.classList.remove('ignite'), 750); }
     d._wasOn = on;
     el.classList.toggle('on', on);
     if (d.type === 'light') { el.style.setProperty('--lc', d.st.color); el.dataset.fx = d.st.on && d.st.fx || ''; }
@@ -1121,7 +1156,7 @@ function fitView() {
 let lastCy = 0;
 function loop(t) {
   if (PV.anim) stepViewAnim(t);
-  if (curTab === 'v-plan' && (S.style === 'cyber' || ANIM) && t - lastCy > 40 && lockEl.classList.contains('hidden')) { dirty = true; lastCy = t; }
+  if (curTab === 'v-plan' && (S.style === 'cyber' || S.style === 'matrix' || ANIM) && t - lastCy > 40 && lockEl.classList.contains('hidden')) { dirty = true; lastCy = t; }
   if (dirty && curTab === 'v-plan') render();
   requestAnimationFrame(loop);
 }
@@ -1275,7 +1310,7 @@ $('#recenter').onclick = () => overview();
 $('#editBtn').onclick = () => editMode ? stopEdit() : startEdit();
 $('#themeBtn').innerHTML = ic('palette');
 $('#themeBtn').onclick = () => openThemePicker();
-const THEME_OPTS = [['modern', 'Schlicht & modern', 'Hell und klar, folgt dem Sonnenstand'], ['steam', 'Steampunk', 'Kupfer, Messing, Rost und Gaslicht'], ['cyber', 'Cyberpunk', 'Leuchtreklame, Signalgelb, nasser Asphalt']];
+const THEME_OPTS = [['modern', 'Schlicht & modern', 'Hell und klar, folgt dem Sonnenstand'], ['steam', 'Steampunk', 'Kupfer, Messing, Rost und Gaslicht'], ['cyber', 'Cyberpunk', 'Leuchtreklame, Signalgelb, nasser Asphalt'], ['matrix', 'Matrix', 'Grüner Code auf Schwarz, Drahtgitter']];
 function openThemePicker() {
   openSheet(shead('palette', 'Design', 'Gilt für die ganze App') + `<div class="themes">${THEME_OPTS.map(([k, n, dsc]) =>
     `<button class="themecard tc-${k} ${S.style === k ? 'on' : ''}" data-th="${k}"><span class="tprev"><i></i><i></i><i></i></span><b>${n}</b><span>${dsc}</span></button>`).join('')}</div>`,
@@ -1939,12 +1974,17 @@ document.addEventListener('pointerdown', e => {
 let sheetUpdate = null;
 function openSheet(html, onMount, upd) {
   $('#sheetBody').innerHTML = html;
+  if (S.style === 'matrix') typeIn($('#sheetBody .shead .t b'));
   $('#sheet').classList.add('on'); $('#backdrop').classList.add('on');
   sheetUpdate = upd || null;
   onMount && onMount($('#sheetBody'));
   $$('#sheetBody .x').forEach(b => b.onclick = closeSheet);
   bindRows($('#sheetBody'));
   sheetUpdate && sheetUpdate();
+}
+function typeIn(el) { // Matrix: Titel tippt sich ein
+  if (!el) return; const full = el.textContent; let i = 0; el.textContent = ''; el.classList.add('typing');
+  const tk = setInterval(() => { i += 1 + (full.length > 18 ? 1 : 0); el.textContent = full.slice(0, i); if (i >= full.length) { clearInterval(tk); el.classList.remove('typing'); } }, 28);
 }
 function closeSheet() { $('#sheet').classList.remove('on'); $('#backdrop').classList.remove('on'); sheetUpdate = null; }
 $('#backdrop').onclick = closeSheet;
